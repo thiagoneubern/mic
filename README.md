@@ -88,7 +88,9 @@ Windows e conectar sozinho ao último celular.
 
 A opção **Melhorar voz** (cartão Microfone) corta graves abaixo de 80 Hz, reduz o ruído de fundo
 com o [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) (via `nnnoiseless`) e nivela o volume da
-voz. Acrescenta 10 ms de atraso.
+voz. Acrescenta 10 ms de atraso. A **Redução de ruído** tem três níveis: Leve (até 10 dB), Médio
+(até 18 dB) e Forte (sem limite, o padrão); os níveis menores soam mais naturais em ambientes
+muito barulhentos.
 
 A latência fica estável mesmo em sessões longas: o mic ajusta a velocidade de reprodução em até
 0,5% (imperceptível) para compensar a diferença entre o relógio do celular e o do PC.
@@ -107,12 +109,12 @@ As preferências (IP, volume, portas, saída) ficam em `%APPDATA%\mic\mic.toml`.
 | Comando | O que faz |
 |---|---|
 | `mic` | Conecta usando o `mic.toml` |
-| `mic connect [ip] [--port N] [--udp N] [--out NOME] [--max-buffer MS] [--gain DB] [--enhance on\|off]` | Conecta sobrescrevendo valores do `mic.toml` |
+| `mic connect [ip] [--port N] [--udp N] [--out NOME] [--max-buffer MS] [--gain DB] [--enhance on\|off] [--noise leve\|medio\|forte]` | Conecta sobrescrevendo valores do `mic.toml` |
 | `mic find` | Procura o celular com o WO Mic na rede |
 | `mic list` | Lista os dispositivos de saída |
 | `mic tone [s] [--speed F] [--max-buffer MS] [--out NOME]` | Toca 440 Hz; `--speed` simula a diferença de relógio do celular e mostra o buffer |
 | `mic probe [s] [entrada]` | Mede o nível de uma entrada (padrão: CABLE Output) |
-| `mic replay <pacotes.txt> [saída] [--enhance]` | Toca uma captura do WO Mic exportada pelo TShark (opcionalmente com Melhorar voz) |
+| `mic replay <pacotes.txt> [saída] [--enhance [--noise NÍVEL]]` | Toca uma captura do WO Mic exportada pelo TShark (opcionalmente com Melhorar voz) |
 
 ## Estrutura
 

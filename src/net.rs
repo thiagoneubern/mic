@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,7 @@ pub struct Controls {
     gain_db: AtomicU32,
     monitor: AtomicBool,
     enhance: AtomicBool,
+    noise_reduction: AtomicU8,
     level_rms: AtomicU32,
 }
 
@@ -57,6 +58,7 @@ impl Controls {
         let c = Self::default();
         c.set_gain_db(gain_db);
         c.set_monitor(monitor);
+        c.set_noise_reduction(dsp::NoiseReduction::default());
         c
     }
     pub fn set_gain_db(&self, db: f32) {
@@ -78,6 +80,12 @@ impl Controls {
     }
     pub fn enhance(&self) -> bool {
         self.enhance.load(Ordering::Relaxed)
+    }
+    pub fn set_noise_reduction(&self, level: dsp::NoiseReduction) {
+        self.noise_reduction.store(level.index() as u8, Ordering::Relaxed);
+    }
+    pub fn noise_reduction(&self) -> dsp::NoiseReduction {
+        dsp::NoiseReduction::from_index(self.noise_reduction.load(Ordering::Relaxed).into())
     }
     /// Nivel RMS (0..1) do ultimo pacote, ja com o ganho aplicado.
     pub fn level_rms(&self) -> f32 {
@@ -370,6 +378,7 @@ fn receive(
         // Lidos a cada pacote para que as opcoes mudem ao vivo.
         let enhancing = controls.enhance();
         let pcm: &mut [f32] = if enhancing {
+            enhancer.set_noise_reduction(controls.noise_reduction());
             enhanced.clear();
             enhancer.process(pcm, &mut enhanced);
             &mut enhanced

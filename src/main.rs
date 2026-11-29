@@ -33,7 +33,9 @@ fn main() -> Result<()> {
         Some("replay") => {
             let file = arg(1).context("informe o arquivo de pacotes (.txt do tshark)")?;
             let device = arg(2).filter(|a| !a.starts_with("--")).unwrap_or("CABLE Input");
-            replay(file, device, args.iter().any(|a| a == "--enhance"))
+            let enhance = args.iter().any(|a| a == "--enhance");
+            let noise = flag(&args, "--noise").map(parse_noise).transpose()?.unwrap_or_default();
+            replay(file, device, enhance.then_some(noise))
         }
         Some("probe") => {
             let secs = arg(1).and_then(|s| s.parse().ok()).unwrap_or(5);
@@ -49,7 +51,7 @@ fn main() -> Result<()> {
             eprintln!("  mic tone [segundos] [--speed F] [--max-buffer MS] [--out NOME]");
             eprintln!("                                   toca 440 Hz; --speed simula o relogio do celular");
             eprintln!("                                   (1.004 = 0,4% mais rapido) e mostra o buffer");
-            eprintln!("  mic replay <pacotes.txt> [saida] [--enhance]");
+            eprintln!("  mic replay <pacotes.txt> [saida] [--enhance [--noise leve|medio|forte]]");
             eprintln!("                                   decodifica e toca uma captura do WO Mic");
             eprintln!("  mic probe [segundos] [entrada]   mede o nivel de uma entrada (padrao: {DEFAULT_PROBE})");
             bail!("comando invalido")
@@ -79,6 +81,7 @@ fn connect(args: &[String]) -> Result<()> {
                     _ => bail!("--enhance aceita on ou off"),
                 }
             }
+            "--noise" => cfg.noise_reduction = parse_noise(value)?,
             "--out" => cfg.output = value.clone(),
             other => bail!("opcao desconhecida: {other}"),
         }
@@ -106,8 +109,9 @@ fn connect(args: &[String]) -> Result<()> {
         controls: {
             let c = net::Controls::new(cfg.gain_db, false);
             c.set_enhance(cfg.enhance_voice);
+            c.set_noise_reduction(cfg.noise_reduction);
             if cfg.enhance_voice {
-                println!("Melhorar voz: ligado");
+                println!("Melhorar voz: ligado (reducao de ruido {})", cfg.noise_reduction.label());
             }
             Arc::new(c)
         },
@@ -236,7 +240,18 @@ fn tone(device_name: &str, secs: u64, speed: f64, max_buffer_ms: u32) -> Result<
 }
 
 /// Le os datagramas UDP exportados pelo tshark (`-e data.data`), decodifica o Opus e toca.
-fn replay(file: &str, device_name: &str, enhance: bool) -> Result<()> {
+fn parse_noise(value: &str) -> Result<mic::dsp::NoiseReduction> {
+    use mic::dsp::NoiseReduction::{Forte, Leve, Medio};
+    Ok(match value {
+        "leve" => Leve,
+        "medio" => Medio,
+        "forte" => Forte,
+        _ => bail!("--noise aceita leve, medio ou forte"),
+    })
+}
+
+/// `enhance`: `Some(nivel)` aplica o Melhorar voz com essa reducao de ruido.
+fn replay(file: &str, device_name: &str, enhance: Option<mic::dsp::NoiseReduction>) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("falha ao ler {file}"))?;
     let datagrams: Vec<Vec<u8>> = text.lines().filter_map(|l| hex_decode(l.trim())).collect();
 
@@ -265,9 +280,10 @@ fn replay(file: &str, device_name: &str, enhance: bool) -> Result<()> {
     if blocks.is_empty() {
         bail!("nenhum pacote de audio do WO Mic em {file}");
     }
-    if enhance {
-        println!("Melhorar voz: ligado");
+    if let Some(noise) = enhance {
+        println!("Melhorar voz: ligado (reducao de ruido {})", noise.label());
         let mut enhancer = mic::dsp::VoiceEnhancer::new();
+        enhancer.set_noise_reduction(noise);
         let mut out = Vec::new();
         for block in &blocks {
             enhancer.process(block, &mut out);

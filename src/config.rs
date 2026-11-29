@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::PREFILL_MS;
+use crate::dsp::NoiseReduction;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +28,8 @@ pub struct Config {
     pub monitor: bool,
     #[serde(default)]
     pub enhance_voice: bool,
+    #[serde(default)]
+    pub noise_reduction: NoiseReduction,
 }
 
 fn d_control_port() -> u16 {
@@ -53,6 +56,7 @@ impl Default for Config {
             gain_db: 0.0,
             monitor: false,
             enhance_voice: false,
+            noise_reduction: NoiseReduction::default(),
         }
     }
 }
@@ -127,6 +131,9 @@ monitor = {monitor}
 
 # Melhorar voz: corta graves (80 Hz), reduz ruido de fundo e nivela o volume.
 enhance_voice = {enhance_voice}
+
+# Intensidade da reducao de ruido: "leve" (ate 10 dB), "medio" (ate 18 dB) ou "forte" (sem limite).
+noise_reduction = "{noise_reduction}"
 "#,
             phone_ip = quote(&self.phone_ip),
             control_port = self.control_port,
@@ -136,6 +143,11 @@ enhance_voice = {enhance_voice}
             gain_db = self.gain_db,
             monitor = self.monitor,
             enhance_voice = self.enhance_voice,
+            noise_reduction = match self.noise_reduction {
+                NoiseReduction::Leve => "leve",
+                NoiseReduction::Medio => "medio",
+                NoiseReduction::Forte => "forte",
+            },
         )
     }
 
@@ -205,10 +217,12 @@ mod tests {
             gain_db: -4.5,
             monitor: true,
             enhance_voice: true,
+            noise_reduction: NoiseReduction::Medio,
             ..Config::default()
         };
         let back: Config = toml::from_str(&cfg.to_toml()).unwrap();
         assert!(back.enhance_voice);
+        assert_eq!(back.noise_reduction, NoiseReduction::Medio);
         assert_eq!(back.phone_ip, "10.0.0.7");
         assert_eq!(back.output, cfg.output);
         assert_eq!(back.gain_db, -4.5);

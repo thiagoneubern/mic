@@ -69,8 +69,10 @@ fn main() -> Result<()> {
     ui.set_gain_db(config.gain_db.clamp(-12.0, 12.0));
     ui.set_monitor(config.monitor);
     ui.set_enhance(config.enhance_voice);
+    ui.set_noise_index(config.noise_reduction.index() as i32);
     let controls = net::Controls::new(config.gain_db, config.monitor);
     controls.set_enhance(config.enhance_voice);
+    controls.set_noise_reduction(config.noise_reduction);
 
     let app = Rc::new(RefCell::new(App {
         controls: Arc::new(controls),
@@ -132,6 +134,16 @@ fn main() -> Result<()> {
             let mut app = app.borrow_mut();
             app.controls.set_enhance(on);
             app.config.enhance_voice = on;
+            app.save();
+        });
+    }
+    {
+        let app = app.clone();
+        ui.on_noise_changed(move |index| {
+            let level = mic::dsp::NoiseReduction::from_index(usize::try_from(index).unwrap_or(2));
+            let mut app = app.borrow_mut();
+            app.controls.set_noise_reduction(level);
+            app.config.noise_reduction = level;
             app.save();
         });
     }

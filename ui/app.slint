@@ -43,6 +43,8 @@ export component AppWindow inherits Window {
     in-out property <float> gain-db: 0;
     in-out property <bool> monitor: false;
     in-out property <bool> enhance: false;
+    // Intensidade da reducao de ruido: 0 = leve, 1 = medio, 2 = forte.
+    in-out property <int> noise-index: 2;
     // Nivel do microfone, de 0 a 1.
     in property <float> level: 0;
     // Linha de detalhe abaixo do status (ex.: motivo do erro).
@@ -72,6 +74,7 @@ export component AppWindow inherits Window {
     callback gain-released(float);
     callback monitor-toggled(bool);
     callback enhance-toggled(bool);
+    callback noise-changed(int);
 
     property <bool> busy: root.running;
     property <bool> ip-ok: root.is-valid-ip(root.phone-ip);
@@ -229,6 +232,17 @@ export component AppWindow inherits Window {
                         Caption {
                             text: "Reduz o ruído de fundo e deixa o volume da voz constante.";
                             wrap: word-wrap;
+                        }
+                    }
+
+                    if root.enhance: HorizontalLayout {
+                        spacing: 12px;
+                        Text { text: "Redução de ruído"; vertical-alignment: center; }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: ["Leve", "Médio", "Forte"];
+                            current-index <=> root.noise-index;
+                            selected => { root.noise-changed(self.current-index); }
                         }
                     }
                 }
