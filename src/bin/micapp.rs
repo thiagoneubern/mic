@@ -19,7 +19,7 @@ use ringbuf::traits::Split;
 use slint::{ComponentHandle, Model, Timer, TimerMode, Weak};
 
 use mic::config::Config;
-use mic::{PREFILL_MS, audio, net};
+use mic::{PREFILL_MS, audio, autostart, discover, net};
 
 slint::include_modules!();
 
@@ -68,9 +68,12 @@ fn main() -> Result<()> {
     ui.set_phone_ip(config.phone_ip.as_str().into());
     ui.set_gain_db(config.gain_db.clamp(-12.0, 12.0));
     ui.set_monitor(config.monitor);
+    ui.set_enhance(config.enhance_voice);
+    let controls = net::Controls::new(config.gain_db, config.monitor);
+    controls.set_enhance(config.enhance_voice);
 
     let app = Rc::new(RefCell::new(App {
-        controls: Arc::new(net::Controls::new(config.gain_db, config.monitor)),
+        controls: Arc::new(controls),
         config_path,
         config,
         session: None,
@@ -125,6 +128,72 @@ fn main() -> Result<()> {
     }
     {
         let app = app.clone();
+        ui.on_enhance_toggled(move |on| {
+            let mut app = app.borrow_mut();
+            app.controls.set_enhance(on);
+            app.config.enhance_voice = on;
+            app.save();
+        });
+    }
+    {
+        let app = app.clone();
+        ui.on_control_port_found(move |port| {
+            let mut app = app.borrow_mut();
+            app.config.control_port = port.clamp(1, 65535) as u16;
+            app.save();
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = ui.as_weak();
+        ui.on_search_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let port = app.borrow().config.control_port;
+            let preferred = ui.get_phone_ip().parse().ok();
+            ui.set_searching(true);
+            ui.set_state(ConnState::Disconnected);
+            ui.set_detail("Procurando o celular na rede...".into());
+
+            let weak = ui.as_weak();
+            thread::spawn(move || {
+                let default_port = Config::default().control_port;
+                let mut found = discover::find_phones(port, preferred);
+                // Nada na porta configurada: tenta a padrao do app (8125).
+                let mut port_fixed = None;
+                if found.is_empty() && port != default_port {
+                    found = discover::find_phones(default_port, preferred);
+                    if !found.is_empty() {
+                        port_fixed = Some(default_port);
+                    }
+                }
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_searching(false);
+                    let mut detail = match found.as_slice() {
+                        [] => format!(
+                            "Nenhum celular encontrado. O WO Mic está em Start, no mesmo Wi-Fi? \
+                             Confira também se a porta de controle em Avançado ({port}) é a mesma do app."
+                        ),
+                        [ip] => format!("Celular encontrado: {ip}"),
+                        [first, ..] => format!(
+                            "Encontrados: {}. Usando {first}.",
+                            found.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ")
+                        ),
+                    };
+                    if let Some(ip) = found.first() {
+                        ui.set_phone_ip(ip.to_string().into());
+                    }
+                    if let Some(new_port) = port_fixed {
+                        // Salva na thread da janela, onde fica a configuracao.
+                        ui.invoke_control_port_found(new_port.into());
+                        detail.push_str(&format!(" Porta de controle ajustada para {new_port}."));
+                    }
+                    ui.set_detail(detail.into());
+                });
+            });
+        });
+    }
+    {
+        let app = app.clone();
         let weak = ui.as_weak();
         ui.on_advanced_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -133,6 +202,7 @@ fn main() -> Result<()> {
             ui.set_adv_control_port(c.control_port.into());
             ui.set_adv_udp_port(c.udp_port.into());
             ui.set_adv_max_buffer(c.max_buffer_ms as i32);
+            ui.set_adv_autostart(autostart::is_enabled());
             let names = audio::output_device_names();
             ui.set_adv_output_index(index_of_output(&names, &c.output));
             ui.set_outputs(model(names));
@@ -147,6 +217,7 @@ fn main() -> Result<()> {
             ui.set_adv_control_port(d.control_port.into());
             ui.set_adv_udp_port(d.udp_port.into());
             ui.set_adv_max_buffer(d.max_buffer_ms as i32);
+            ui.set_adv_autostart(false);
             let names: Vec<String> = ui.get_outputs().iter().map(|s| s.to_string()).collect();
             ui.set_adv_output_index(index_of_output(&names, &d.output));
         });
@@ -168,6 +239,10 @@ fn main() -> Result<()> {
                 app.config.output = name.to_string();
             }
             app.save();
+            // Mantem a tela aberta se o registro recusar, mostrando o motivo.
+            if let Err(e) = autostart::set_enabled(ui.get_adv_autostart()) {
+                ui.set_detail(format!("{e:#}").into());
+            }
             ui.set_page(0);
         });
     }
@@ -215,7 +290,15 @@ fn main() -> Result<()> {
         });
     }
 
-    ui.show()?;
+    // Aberto pelo Windows ao entrar (--tray): fica so na bandeja e conecta ao ultimo celular.
+    let started_by_windows = std::env::args().any(|a| a == autostart::TRAY_ARG);
+    if started_by_windows {
+        if is_valid_ip(&ui.get_phone_ip()) {
+            connect(&mut app.borrow_mut(), &ui);
+        }
+    } else {
+        ui.show()?;
+    }
     tray.show()?;
     // Continua rodando com a janela escondida enquanto o icone estiver na bandeja; "Sair" encerra.
     slint::run_event_loop()?;

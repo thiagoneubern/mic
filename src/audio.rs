@@ -5,7 +5,7 @@
 //! `prefill_ms` de audio acumulado e volta a acumular quando o buffer esvazia (underrun).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -21,6 +21,8 @@ pub const SOURCE_RATE: u32 = 48_000;
 pub struct Stats {
     pub underruns: AtomicU64,
     pub frames_played: AtomicU64,
+    /// Ajuste de velocidade atual em partes por milhao (+ = tocando mais rapido).
+    pub correction_ppm: AtomicI32,
 }
 
 /// Mantem o stream vivo; ao ser descartado, o audio para.
@@ -158,6 +160,48 @@ pub fn start(device: &Device, source: HeapCons<f32>, prefill_ms: u32) -> Result<
     })
 }
 
+/// Compensa a diferenca entre o relogio do celular e o da placa de som.
+///
+/// Controle proporcional-integral sobre o nivel do buffer (em ms): acima do alvo, toca um
+/// pouco mais rapido; abaixo, um pouco mais devagar. Assim a latencia fica estavel sem
+/// descartar audio (estalo) nem esvaziar o buffer (soluco). A variacao maxima, 0,5%, nao e
+/// perceptivel na voz.
+struct DriftControl {
+    target_ms: f64,
+    /// Nivel suavizado: os pacotes chegam a cada 20 ms, entao o nivel bruto oscila.
+    smoothed_ms: f64,
+    /// Parte integral: aprende a diferenca constante entre os relogios.
+    integral: f64,
+}
+
+impl DriftControl {
+    /// Correcao por ms de erro (200 ppm/ms: 20 ms acima do alvo = +0,4%).
+    const KP: f64 = 200e-6;
+    /// Integracao do erro (20 ppm por ms de erro a cada segundo).
+    const KI: f64 = 20e-6;
+    const MAX: f64 = 0.005;
+    /// Constante de tempo da suavizacao do nivel, em segundos.
+    const SMOOTHING_S: f64 = 1.0;
+
+    fn new(target_ms: f64) -> Self {
+        Self { target_ms, smoothed_ms: target_ms, integral: 0.0 }
+    }
+
+    /// Depois de reencher o buffer: recomeca a media, mas mantem o que ja aprendeu da deriva.
+    fn restart(&mut self) {
+        self.smoothed_ms = self.target_ms;
+    }
+
+    /// Recebe o nivel atual e o tempo desde a ultima chamada; devolve a correcao (ex.: 0.002).
+    fn update(&mut self, buffered_ms: f64, dt_s: f64) -> f64 {
+        let alpha = (dt_s / Self::SMOOTHING_S).min(1.0);
+        self.smoothed_ms += alpha * (buffered_ms - self.smoothed_ms);
+        let error = self.smoothed_ms - self.target_ms;
+        self.integral = (self.integral + Self::KI * error * dt_s).clamp(-Self::MAX, Self::MAX);
+        (Self::KP * error + self.integral).clamp(-Self::MAX, Self::MAX)
+    }
+}
+
 fn build<T>(
     device: &Device,
     config: &StreamConfig,
@@ -169,9 +213,12 @@ where
     T: SizedSample + FromSample<f32>,
 {
     let channels = config.channels as usize;
+    let device_rate = config.sample_rate as f64;
     let prefill = (SOURCE_RATE as usize * prefill_ms as usize) / 1000;
-    // Reamostragem linear simples caso o dispositivo nao esteja em 48 kHz.
-    let step = SOURCE_RATE as f64 / config.sample_rate as f64;
+    // Reamostragem linear: converte 48 kHz para a taxa do dispositivo e, com a correcao de
+    // deriva, toca um pouco mais rapido ou mais devagar.
+    let base_step = SOURCE_RATE as f64 / device_rate;
+    let mut drift = DriftControl::new(prefill_ms as f64 + 10.0);
 
     let mut buffering = true;
     let mut phase = 0.0f64; // posicao fracionaria entre `prev` e `next`
@@ -181,7 +228,17 @@ where
     let callback = move |data: &mut [T], _: &OutputCallbackInfo| {
         if buffering && source.occupied_len() >= prefill.max(1) {
             buffering = false;
+            drift.restart();
         }
+        let frames = data.len() / channels;
+        let step = if buffering {
+            base_step
+        } else {
+            let buffered_ms = source.occupied_len() as f64 * 1000.0 / SOURCE_RATE as f64;
+            let correction = drift.update(buffered_ms, frames as f64 / device_rate);
+            stats.correction_ppm.store((correction * 1e6) as i32, Ordering::Relaxed);
+            base_step * (1.0 + correction)
+        };
         for frame in data.chunks_mut(channels) {
             let value = if buffering {
                 0.0
@@ -208,9 +265,7 @@ where
             let sample = T::from_sample(value);
             frame.iter_mut().for_each(|s| *s = sample);
         }
-        stats
-            .frames_played
-            .fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
+        stats.frames_played.fetch_add(frames as u64, Ordering::Relaxed);
     };
 
     device
@@ -221,4 +276,48 @@ where
             None,
         )
         .context("falha ao criar o stream de saida")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DriftControl;
+
+    /// Simula `secs` segundos com o celular `speed` vezes mais rapido que a placa de som.
+    /// Devolve o nivel final do buffer (ms) e a correcao final.
+    fn simulate(speed: f64, secs: f64) -> (f64, f64) {
+        let dt = 0.01; // callbacks de 10 ms
+        let mut ctl = DriftControl::new(70.0);
+        let mut buffered_ms = 70.0;
+        let mut correction = 0.0;
+        let mut t = 0.0;
+        while t < secs {
+            correction = ctl.update(buffered_ms, dt);
+            // Entra `speed` ms de audio por ms real; sai (1 + correcao).
+            buffered_ms += 1000.0 * dt * (speed - (1.0 + correction));
+            assert!(buffered_ms > 20.0 && buffered_ms < 150.0, "buffer saiu da faixa: {buffered_ms} ms em {t} s");
+            t += dt;
+        }
+        (buffered_ms, correction)
+    }
+
+    #[test]
+    fn converges_with_fast_phone() {
+        let (ms, corr) = simulate(1.004, 120.0);
+        assert!((ms - 70.0).abs() < 3.0, "nivel {ms}");
+        assert!((corr - 0.004).abs() < 0.0003, "correcao {corr}");
+    }
+
+    #[test]
+    fn converges_with_slow_phone() {
+        let (ms, corr) = simulate(0.996, 120.0);
+        assert!((ms - 70.0).abs() < 3.0, "nivel {ms}");
+        assert!((corr + 0.004).abs() < 0.0003, "correcao {corr}");
+    }
+
+    #[test]
+    fn stays_put_with_matching_clocks() {
+        let (ms, corr) = simulate(1.0, 60.0);
+        assert!((ms - 70.0).abs() < 0.5);
+        assert!(corr.abs() < 1e-5);
+    }
 }

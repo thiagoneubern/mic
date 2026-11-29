@@ -51,6 +51,16 @@ tshark -r captura.pcapng -Y udp -T fields -e data.data > pacotes.txt
 pcap2opus pacotes.txt saida.opus
 ```
 
+## Descoberta na rede
+
+O app **não se anuncia** na rede: com o app em Start e nenhum cliente conectado, o iPhone não
+enviou nenhum pacote em 90 s (sem mDNS/Bonjour, broadcast ou multicast). Captura
+`captures/discovery_02.pcapng`, 29/11/2026.
+
+Por isso o `mic` procura ativamente (`src/discover.rs`): conecta na porta de controle de cada
+endereço da rede /24 do PC e só aceita quem responde ao hello (`65`) com uma mensagem do tipo
+`65`. A porta 8125 também é a padrão do StatsD, então a conferência da resposta é necessária.
+
 ## Pendências
 
 - Significado de `02 02` (mensagem 66), de `00 04` (resposta 65) e do byte `05` no UDP.

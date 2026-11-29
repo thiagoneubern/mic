@@ -13,14 +13,15 @@ use ringbuf::HeapProd;
 use ringbuf::traits::{Observer, Producer};
 
 use crate::audio::{self, SOURCE_RATE};
+use crate::dsp;
 use crate::protocol;
 
-const MSG_HELLO: u8 = 0x65;
+pub(crate) const MSG_HELLO: u8 = 0x65;
 const MSG_MEDIA: u8 = 0x66;
 const MSG_START: u8 = 0x67;
 const MSG_KEEPALIVE: u8 = 0x69;
 /// Payload do hello copiado do cliente oficial (parece a versao 4.6.4).
-const HELLO_PAYLOAD: [u8; 6] = [0x04, 0x06, 0x04, 0x00, 0x00, 0x00];
+pub(crate) const HELLO_PAYLOAD: [u8; 6] = [0x04, 0x06, 0x04, 0x00, 0x00, 0x00];
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -47,6 +48,7 @@ pub struct Settings {
 pub struct Controls {
     gain_db: AtomicU32,
     monitor: AtomicBool,
+    enhance: AtomicBool,
     level_rms: AtomicU32,
 }
 
@@ -69,6 +71,13 @@ impl Controls {
     }
     pub fn monitor(&self) -> bool {
         self.monitor.load(Ordering::Relaxed)
+    }
+    /// "Melhorar voz": filtro de graves, reducao de ruido e nivelador (ver `dsp`).
+    pub fn set_enhance(&self, on: bool) {
+        self.enhance.store(on, Ordering::Relaxed);
+    }
+    pub fn enhance(&self) -> bool {
+        self.enhance.load(Ordering::Relaxed)
     }
     /// Nivel RMS (0..1) do ultimo pacote, ja com o ganho aplicado.
     pub fn level_rms(&self) -> f32 {
@@ -266,12 +275,28 @@ fn receive(
     let mut last_stats = Instant::now();
     let underruns_at_start = out.stats.underruns.load(Ordering::Relaxed);
 
+    let mut enhancer = dsp::VoiceEnhancer::new();
+    let mut enhanced = Vec::with_capacity(BLOCK * 7);
+
     let mut deliver = |pcm: &mut [f32], c: &mut Counters| {
-        // Lido a cada pacote para que o volume mude ao vivo.
+        // Lidos a cada pacote para que as opcoes mudem ao vivo.
+        let enhancing = controls.enhance();
+        let pcm: &mut [f32] = if enhancing {
+            enhanced.clear();
+            enhancer.process(pcm, &mut enhanced);
+            &mut enhanced
+        } else {
+            pcm
+        };
+        if pcm.is_empty() {
+            return;
+        }
         let gain = 10f32.powf(controls.gain_db() / 20.0);
         if gain != 1.0 {
             pcm.iter_mut().for_each(|x| *x *= gain);
-            clip.apply(pcm); // evita distorcao dura quando o ganho estoura 1.0
+        }
+        if gain != 1.0 || enhancing {
+            clip.apply(pcm); // evita distorcao dura quando o volume passa de 1.0
         }
         let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
         controls.set_level_rms(rms);

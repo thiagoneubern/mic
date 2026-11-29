@@ -54,6 +54,12 @@ Source: "{#Dist}\vbcable\*"; DestDir: "{tmp}\vbcable"; Flags: ignoreversion recu
 Name: "{autoprograms}\mic"; Filename: "{app}\micapp.exe"; Comment: "Use o celular como microfone"
 Name: "{autodesktop}\mic"; Filename: "{app}\micapp.exe"; Tasks: desktopicon
 
+[Registry]
+; "Iniciar com o Windows" e ligado pelo proprio app (HKCU\...\Run, valor "mic").
+; Aqui nada e criado: so garante que o valor seja apagado ao desinstalar.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "mic"; \
+  Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 ; Abre o instalador oficial da VB-Audio: o usuario clica em "Install Driver".
 Filename: "{tmp}\vbcable\VBCABLE_Setup_x64.exe"; WorkingDir: "{tmp}\vbcable"; \

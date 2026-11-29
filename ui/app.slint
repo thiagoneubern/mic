@@ -37,9 +37,12 @@ export component AppWindow inherits Window {
     in-out property <ConnState> state: ConnState.disconnected;
     // Verdadeiro enquanto o cliente esta ativo (inclusive tentando reconectar).
     in property <bool> running: false;
+    // Verdadeiro enquanto procura o celular na rede.
+    in property <bool> searching: false;
     in-out property <string> phone-ip;
     in-out property <float> gain-db: 0;
     in-out property <bool> monitor: false;
+    in-out property <bool> enhance: false;
     // Nivel do microfone, de 0 a 1.
     in property <float> level: 0;
     // Linha de detalhe abaixo do status (ex.: motivo do erro).
@@ -49,6 +52,7 @@ export component AppWindow inherits Window {
     in-out property <int> adv-control-port: 8125;
     in-out property <int> adv-udp-port: 60000;
     in-out property <int> adv-max-buffer: 200;
+    in-out property <bool> adv-autostart: false;
     in property <[string]> outputs;
     in-out property <int> adv-output-index: 0;
 
@@ -58,12 +62,16 @@ export component AppWindow inherits Window {
 
     callback connect-clicked();
     callback disconnect-clicked();
+    callback search-clicked();
+    // A busca achou o celular na porta padrao: o Rust salva a nova porta de controle.
+    callback control-port-found(int);
     callback advanced-clicked();
     callback advanced-save();
     callback advanced-defaults();
     callback gain-changed(float);
     callback gain-released(float);
     callback monitor-toggled(bool);
+    callback enhance-toggled(bool);
 
     property <bool> busy: root.running;
     property <bool> ip-ok: root.is-valid-ip(root.phone-ip);
@@ -131,15 +139,24 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 spacing: 6px;
                 Caption { text: "IP do celular (aparece no app WO Mic)"; }
-                LineEdit {
-                    text <=> root.phone-ip;
-                    placeholder-text: "ex.: 192.168.0.246";
-                    enabled: !root.busy;
-                    edited(typed) => {
-                        let clean = root.sanitize-ip(typed);
-                        if clean != typed { self.text = clean; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.phone-ip;
+                        placeholder-text: "ex.: 192.168.0.246";
+                        enabled: !root.busy && !root.searching;
+                        edited(typed) => {
+                            let clean = root.sanitize-ip(typed);
+                            if clean != typed { self.text = clean; }
+                        }
+                        accepted => { if root.ip-ok { root.connect-clicked(); } }
                     }
-                    accepted => { if root.ip-ok { root.connect-clicked(); } }
+                    Button {
+                        text: root.searching ? "Procurando..." : "Procurar";
+                        enabled: !root.busy && !root.searching;
+                        clicked => { root.search-clicked(); }
+                    }
                 }
                 if !root.ip-ok && root.phone-ip != "": Text {
                     text: "IP inválido. Use o formato 192.168.0.246";
@@ -200,6 +217,19 @@ export component AppWindow inherits Window {
                         text: "Ouvir no alto-falante";
                         checked <=> root.monitor;
                         toggled => { root.monitor-toggled(self.checked); }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        Switch {
+                            text: "Melhorar voz";
+                            checked <=> root.enhance;
+                            toggled => { root.enhance-toggled(self.checked); }
+                        }
+                        Caption {
+                            text: "Reduz o ruído de fundo e deixa o volume da voz constante.";
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }
@@ -280,6 +310,22 @@ export component AppWindow inherits Window {
                     }
                     Caption {
                         text: "Valores maiores evitam cortes em Wi-Fi instável, mas aumentam o atraso.";
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: "Inicialização"; font-weight: 600; }
+                    Switch {
+                        text: "Iniciar com o Windows";
+                        checked <=> root.adv-autostart;
+                    }
+                    Caption {
+                        text: "Abre na bandeja, sem janela, e conecta sozinho ao último celular usado.";
                         wrap: word-wrap;
                     }
                 }

@@ -25,6 +25,8 @@ pub struct Config {
     pub gain_db: f32,
     #[serde(default)]
     pub monitor: bool,
+    #[serde(default)]
+    pub enhance_voice: bool,
 }
 
 fn d_control_port() -> u16 {
@@ -50,6 +52,7 @@ impl Default for Config {
             max_buffer_ms: d_max_buffer_ms(),
             gain_db: 0.0,
             monitor: false,
+            enhance_voice: false,
         }
     }
 }
@@ -121,6 +124,9 @@ gain_db = {gain_db:?}
 
 # Tambem tocar o audio nos alto-falantes (para se ouvir).
 monitor = {monitor}
+
+# Melhorar voz: corta graves (80 Hz), reduz ruido de fundo e nivela o volume.
+enhance_voice = {enhance_voice}
 "#,
             phone_ip = quote(&self.phone_ip),
             control_port = self.control_port,
@@ -129,6 +135,7 @@ monitor = {monitor}
             max_buffer_ms = self.max_buffer_ms,
             gain_db = self.gain_db,
             monitor = self.monitor,
+            enhance_voice = self.enhance_voice,
         )
     }
 
@@ -197,9 +204,11 @@ mod tests {
             output: "Saida \"estranha\" \\ x".into(),
             gain_db: -4.5,
             monitor: true,
+            enhance_voice: true,
             ..Config::default()
         };
         let back: Config = toml::from_str(&cfg.to_toml()).unwrap();
+        assert!(back.enhance_voice);
         assert_eq!(back.phone_ip, "10.0.0.7");
         assert_eq!(back.output, cfg.output);
         assert_eq!(back.gain_db, -4.5);
