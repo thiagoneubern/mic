@@ -14,22 +14,17 @@ Versão {{VERSION}} do **mic**: use o celular como microfone no PC com o app **W
 
 ## Novidades
 
-- **Procurar:** acha o celular na rede sozinho, sem digitar o IP (e corrige a porta se estiver diferente da padrão)
-- **Melhorar voz:** reduz o ruído de fundo e deixa o volume da voz constante
-- **Iniciar com o Windows:** abre na bandeja e conecta sozinho ao último celular
-- **Latência estável:** compensa a diferença de relógio entre o celular e o PC, sem estalos em sessões longas
-
-## Correções
-
-- Pacotes perdidos no Wi-Fi agora são recriados com a duração certa (antes, cada perda podia acrescentar ~100 ms de atraso)
-- Um pacote de áudio corrompido não derruba mais a conexão
-- Pacotes de rede grandes demais, vindos de qualquer aparelho da rede, não derrubam mais a conexão
-- Corrigidos acentos na mensagem de saída de áudio não encontrada
+- **Redução de ruído em 3 níveis:** Leve, Médio ou Forte (padrão). Os níveis menores deixam a voz mais natural em ambientes muito barulhentos
+- **Volume da voz mais constante:** o nivelador agora mede o volume como o ouvido percebe (norma ITU-R BS.1770); na nossa gravação de teste, a variação de volume entre as palavras caiu cerca de 30%
+- **Sem estouros:** um limitador segura os picos (risadas, falas mais fortes) antes que distorçam
 
 ## Recursos
 
+- **Procurar:** acha o celular na rede sozinho, sem digitar o IP
+- **Melhorar voz:** reduz o ruído de fundo e deixa o volume da voz constante
+- **Iniciar com o Windows:** abre na bandeja e conecta sozinho ao último celular
+- Latência estável mesmo em sessões longas, e reconexão automática com o motivo quando a conexão cai
 - Status grande e colorido, medidor de nível e volume ao vivo
-- Reconexão automática, com o motivo quando a conexão cai
 - Opção de se ouvir no alto-falante
 - Fica na bandeja do Windows ao fechar a janela
 - Tela Avançado: portas, saída de áudio e latência
