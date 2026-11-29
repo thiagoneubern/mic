@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,44 @@ pub struct Settings {
     pub udp_port: u16,
     /// Acima disso o audio atrasado e descartado pra latencia nao crescer.
     pub max_buffer_ms: u32,
-    pub gain_db: f32,
+    pub controls: Arc<Controls>,
+}
+
+/// Valores que a interface muda ou le enquanto o audio esta rodando.
+#[derive(Default)]
+pub struct Controls {
+    gain_db: AtomicU32,
+    monitor: AtomicBool,
+    level_rms: AtomicU32,
+}
+
+impl Controls {
+    pub fn new(gain_db: f32, monitor: bool) -> Self {
+        let c = Self::default();
+        c.set_gain_db(gain_db);
+        c.set_monitor(monitor);
+        c
+    }
+    pub fn set_gain_db(&self, db: f32) {
+        self.gain_db.store(db.to_bits(), Ordering::Relaxed);
+    }
+    pub fn gain_db(&self) -> f32 {
+        f32::from_bits(self.gain_db.load(Ordering::Relaxed))
+    }
+    /// Copiar o audio tambem para os alto-falantes.
+    pub fn set_monitor(&self, on: bool) {
+        self.monitor.store(on, Ordering::Relaxed);
+    }
+    pub fn monitor(&self) -> bool {
+        self.monitor.load(Ordering::Relaxed)
+    }
+    /// Nivel RMS (0..1) do ultimo pacote, ja com o ganho aplicado.
+    pub fn level_rms(&self) -> f32 {
+        f32::from_bits(self.level_rms.load(Ordering::Relaxed))
+    }
+    fn set_level_rms(&self, v: f32) {
+        self.level_rms.store(v.to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// O que o cliente reporta para a interface (terminal ou bandeja).
@@ -52,29 +89,40 @@ pub enum Event {
 }
 
 /// Conecta e reconecta ate `stop` virar `true`. Ao parar, fecha a conexao com o iPhone.
+/// Para onde o audio decodificado vai.
+pub struct Sinks<'a> {
+    /// Microfone virtual (ex.: CABLE Input).
+    pub mic: &'a mut HeapProd<f32>,
+    /// Alto-falantes, usado so quando `Controls::monitor` esta ligado.
+    pub monitor: Option<&'a mut HeapProd<f32>>,
+}
+
 pub fn run(
     s: &Settings,
     out: &audio::Output,
-    prod: &mut HeapProd<f32>,
+    sinks: &mut Sinks,
     stop: &AtomicBool,
     emit: &dyn Fn(Event),
 ) -> Result<()> {
     let udp = UdpSocket::bind(("0.0.0.0", s.udp_port)).with_context(|| {
-        format!("falha ao abrir a porta UDP {} (o cliente oficial do WO Mic ou outro mic esta aberto?)", s.udp_port)
+        format!("a porta {} já está em uso. Feche o WO Mic oficial ou outra cópia deste programa", s.udp_port)
     })?;
     udp.set_read_timeout(Some(Duration::from_millis(200)))?;
 
     while !stop.load(Ordering::Relaxed) {
         emit(Event::Connecting);
-        let reason = match session(s, &udp, out, prod, stop, emit) {
+        let (short, full) = match session(s, &udp, out, sinks, stop, emit) {
             Ok(()) if stop.load(Ordering::Relaxed) => break,
-            Ok(()) => "conexao encerrada pelo iPhone".to_string(),
-            Err(e) => format!("{e:#}"),
+            Ok(()) => ("o celular encerrou a conexão".to_string(), String::new()),
+            Err(e) => (format!("{e}"), format!("{e:#}")),
         };
-        emit(Event::Disconnected(reason.clone()));
-        emit(Event::Log(format!("Conexao perdida: {reason}. Tentando de novo em {} s...", RECONNECT_DELAY.as_secs())));
+        s.controls.set_level_rms(0.0);
+        emit(Event::Disconnected(short.clone()));
+        let detail = if full.is_empty() { short } else { full };
+        emit(Event::Log(format!("Conexao perdida: {detail}. Tentando de novo em {} s...", RECONNECT_DELAY.as_secs())));
         sleep_unless_stopped(RECONNECT_DELAY, stop);
     }
+    s.controls.set_level_rms(0.0);
     emit(Event::Log("Encerrado.".into()));
     Ok(())
 }
@@ -90,14 +138,14 @@ fn session(
     s: &Settings,
     udp: &UdpSocket,
     out: &audio::Output,
-    prod: &mut HeapProd<f32>,
+    sinks: &mut Sinks,
     stop: &AtomicBool,
     emit: &dyn Fn(Event),
 ) -> Result<()> {
     let addr = SocketAddr::new(s.phone, s.control_port);
     emit(Event::Log(format!("Conectando em {addr}...")));
     let mut tcp = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-        .with_context(|| format!("sem resposta em {addr} (o app esta em Start no iPhone?)"))?;
+        .with_context(|| format!("o celular não respondeu em {addr}. O WO Mic está em Start?"))?;
     tcp.set_nodelay(true)?;
     tcp.set_read_timeout(Some(REPLY_TIMEOUT))?;
 
@@ -119,7 +167,7 @@ fn session(
     let keepalive = spawn_keepalive(tcp.try_clone()?, alive.clone());
     let watcher = spawn_close_watcher(tcp.try_clone()?, alive.clone());
 
-    let result = receive(s, udp, out, prod, &alive, stop, emit);
+    let result = receive(s, udp, out, sinks, &alive, stop, emit);
 
     alive.store(false, Ordering::Relaxed);
     let _ = tcp.shutdown(Shutdown::Both); // envia FIN, como o cliente oficial
@@ -201,15 +249,15 @@ fn receive(
     s: &Settings,
     udp: &UdpSocket,
     out: &audio::Output,
-    prod: &mut HeapProd<f32>,
+    sinks: &mut Sinks,
     alive: &AtomicBool,
     stop: &AtomicBool,
     emit: &dyn Fn(Event),
 ) -> Result<()> {
     let mut decoder = opus::Decoder::new(SOURCE_RATE, opus::Channels::Mono)?;
     let mut clip = opus::SoftClip::new(opus::Channels::Mono);
-    let gain = 10f32.powf(s.gain_db / 20.0);
     let max_buffer = (SOURCE_RATE * s.max_buffer_ms / 1000) as usize;
+    let controls = s.controls.clone();
     let mut buf = [0u8; 2048];
     let mut pcm = vec![0f32; BLOCK * 6]; // ate 120 ms por pacote
     let mut last_seq: Option<u16> = None;
@@ -219,15 +267,26 @@ fn receive(
     let underruns_at_start = out.stats.underruns.load(Ordering::Relaxed);
 
     let mut deliver = |pcm: &mut [f32], c: &mut Counters| {
+        // Lido a cada pacote para que o volume mude ao vivo.
+        let gain = 10f32.powf(controls.gain_db() / 20.0);
         if gain != 1.0 {
             pcm.iter_mut().for_each(|x| *x *= gain);
             clip.apply(pcm); // evita distorcao dura quando o ganho estoura 1.0
         }
-        // O relogio do iPhone pode andar um pouco mais rapido que o do PC.
-        if prod.occupied_len() + pcm.len() > max_buffer {
+        let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
+        controls.set_level_rms(rms);
+
+        // O relogio do celular pode andar um pouco mais rapido que o do PC.
+        if sinks.mic.occupied_len() + pcm.len() > max_buffer {
             c.dropped_for_latency += 1;
         } else {
-            prod.push_slice(pcm);
+            sinks.mic.push_slice(pcm);
+        }
+        if let Some(monitor) = sinks.monitor.as_deref_mut()
+            && controls.monitor()
+            && monitor.occupied_len() + pcm.len() <= max_buffer
+        {
+            monitor.push_slice(pcm);
         }
     };
 

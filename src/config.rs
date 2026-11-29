@@ -8,31 +8,10 @@ use serde::Deserialize;
 
 use crate::PREFILL_MS;
 
-const TEMPLATE: &str = r#"# Configuracao do mic (cliente do WO Mic).
-# Depois de editar, feche e abra o programa de novo.
-
-# IP que o app WO Mic mostra no iPhone ao tocar em Start (ex.: "192.168.0.246").
-phone_ip = ""
-
-# Porta de controle configurada no app ("control port").
-control_port = 8125
-
-# Porta UDP do PC onde o audio chega.
-udp_port = 60000
-
-# Dispositivo de saida (basta um trecho do nome). Use "mic list" para ver os nomes.
-output = "CABLE Input"
-
-# Latencia maxima em ms. Acima disso o audio atrasado e descartado.
-max_buffer_ms = 200
-
-# Ganho do microfone em dB (0 = original, 6 = dobro da amplitude, -6 = metade).
-gain_db = 0.0
-"#;
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
     pub phone_ip: String,
     #[serde(default = "d_control_port")]
     pub control_port: u16,
@@ -44,6 +23,8 @@ pub struct Config {
     pub max_buffer_ms: u32,
     #[serde(default)]
     pub gain_db: f32,
+    #[serde(default)]
+    pub monitor: bool,
 }
 
 fn d_control_port() -> u16 {
@@ -59,28 +40,101 @@ fn d_max_buffer_ms() -> u32 {
     200
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            phone_ip: String::new(),
+            control_port: d_control_port(),
+            udp_port: d_udp_port(),
+            output: d_output(),
+            max_buffer_ms: d_max_buffer_ms(),
+            gain_db: 0.0,
+            monitor: false,
+        }
+    }
+}
+
 impl Config {
-    /// `mic.toml` ao lado do executavel.
+    /// `%APPDATA%\mic\mic.toml` (pasta padrao do Windows para configuracoes do usuario).
+    ///
+    /// Assim a configuracao sobrevive a `cargo clean` e a reinstalacoes. Na primeira vez, copia o
+    /// `mic.toml` antigo que ficava ao lado do executavel, se existir.
     pub fn default_path() -> Result<PathBuf> {
-        let exe = std::env::current_exe().context("nao foi possivel localizar o executavel")?;
-        Ok(exe.with_file_name("mic.toml"))
+        let appdata = std::env::var_os("APPDATA").context("variavel APPDATA nao definida")?;
+        let dir = PathBuf::from(appdata).join("mic");
+        std::fs::create_dir_all(&dir)
+            .with_context(|| format!("falha ao criar {}", dir.display()))?;
+        let path = dir.join("mic.toml");
+
+        if !path.exists()
+            && let Ok(exe) = std::env::current_exe()
+        {
+            let legacy = exe.with_file_name("mic.toml");
+            if legacy.exists() {
+                let _ = std::fs::copy(&legacy, &path);
+            }
+        }
+        Ok(path)
     }
 
     /// Le o arquivo; se ele nao existir, cria um modelo comentado.
     /// Nao valida: use [`Config::validate`] depois de aplicar sobrescritas da linha de comando.
     pub fn load_or_create(path: &Path) -> Result<Self> {
         if !path.exists() {
-            std::fs::write(path, TEMPLATE)
-                .with_context(|| format!("falha ao criar {}", path.display()))?;
+            Config::default().save(path)?;
         }
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("falha ao ler {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("erro em {}", path.display()))
+        // Editores do Windows as vezes gravam um BOM no inicio.
+        let text = text.trim_start_matches('\u{feff}');
+        toml::from_str(text).with_context(|| format!("erro em {}", path.display()))
+    }
+
+    /// Grava o arquivo com comentarios explicando cada opcao.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        std::fs::write(path, self.to_toml())
+            .with_context(|| format!("falha ao gravar {}", path.display()))
+    }
+
+    fn to_toml(&self) -> String {
+        format!(
+            r#"# Configuracao do mic (cliente do WO Mic). Fica em %APPDATA%\mic\mic.toml.
+# A janela do micapp atualiza este arquivo sozinha. Se editar a mao, reabra o programa.
+
+# IP que o app WO Mic mostra no celular ao tocar em Start (ex.: "192.168.0.246").
+phone_ip = {phone_ip}
+
+# Porta de controle configurada no app ("control port").
+control_port = {control_port}
+
+# Porta UDP do PC onde o audio chega.
+udp_port = {udp_port}
+
+# Dispositivo de saida (basta um trecho do nome). Use "mic list" para ver os nomes.
+output = {output}
+
+# Latencia maxima em ms. Acima disso o audio atrasado e descartado.
+max_buffer_ms = {max_buffer_ms}
+
+# Ganho do microfone em dB (0 = original, 6 = dobro da amplitude, -6 = metade).
+gain_db = {gain_db:?}
+
+# Tambem tocar o audio nos alto-falantes (para se ouvir).
+monitor = {monitor}
+"#,
+            phone_ip = quote(&self.phone_ip),
+            control_port = self.control_port,
+            udp_port = self.udp_port,
+            output = quote(&self.output),
+            max_buffer_ms = self.max_buffer_ms,
+            gain_db = self.gain_db,
+            monitor = self.monitor,
+        )
     }
 
     pub fn validate(&self) -> Result<IpAddr> {
         if self.phone_ip.trim().is_empty() {
-            bail!("preencha phone_ip no mic.toml com o IP que o WO Mic mostra no iPhone");
+            bail!("preencha phone_ip no mic.toml com o IP que o WO Mic mostra no celular");
         }
         let ip = self
             .phone_ip
@@ -97,15 +151,30 @@ impl Config {
     }
 }
 
+/// String TOML basica entre aspas.
+fn quote(s: &str) -> String {
+    let escaped: String = s
+        .chars()
+        .flat_map(|c| match c {
+            '"' => vec!['\\', '"'],
+            '\\' => vec!['\\', '\\'],
+            c if c.is_control() => vec![],
+            c => vec![c],
+        })
+        .collect();
+    format!("\"{escaped}\"")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn template_parses_and_requires_ip() {
-        let cfg: Config = toml::from_str(TEMPLATE).unwrap();
+    fn default_file_parses_and_requires_ip() {
+        let cfg: Config = toml::from_str(&Config::default().to_toml()).unwrap();
         assert_eq!(cfg.control_port, 8125);
         assert_eq!(cfg.udp_port, 60000);
+        assert!(!cfg.monitor);
         assert!(cfg.validate().is_err());
     }
 
@@ -119,5 +188,28 @@ mod tests {
     #[test]
     fn rejects_typos() {
         assert!(toml::from_str::<Config>("phone_ip = \"1.2.3.4\"\ngain = 3").is_err());
+    }
+
+    #[test]
+    fn save_roundtrip() {
+        let cfg = Config {
+            phone_ip: "10.0.0.7".into(),
+            output: "Saida \"estranha\" \\ x".into(),
+            gain_db: -4.5,
+            monitor: true,
+            ..Config::default()
+        };
+        let back: Config = toml::from_str(&cfg.to_toml()).unwrap();
+        assert_eq!(back.phone_ip, "10.0.0.7");
+        assert_eq!(back.output, cfg.output);
+        assert_eq!(back.gain_db, -4.5);
+        assert!(back.monitor);
+    }
+
+    #[test]
+    fn whole_number_gain_is_still_a_float() {
+        let cfg = Config { gain_db: 3.0, ..Config::default() };
+        let back: Config = toml::from_str(&cfg.to_toml()).unwrap();
+        assert_eq!(back.gain_db, 3.0);
     }
 }

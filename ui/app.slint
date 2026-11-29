@@ -1,0 +1,358 @@
+import { AboutSlint, Button, ComboBox, LineEdit, Slider, SpinBox, Switch, Palette } from "std-widgets.slint";
+
+export enum ConnState { disconnected, connecting, connected, error }
+
+component Card inherits Rectangle {
+    background: Palette.alternate-background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Palette.border;
+}
+
+component Caption inherits Text {
+    font-size: 12px;
+    color: Palette.foreground.with-alpha(0.65);
+}
+
+component Title inherits Text {
+    font-size: 22px;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+component FieldLabel inherits Text {
+    vertical-alignment: center;
+}
+
+export component AppWindow inherits Window {
+    title: "mic";
+    // Tamanho fixo: largura constante e altura igual a da tela atual (nao da pra esticar).
+    width: 380px;
+    height: content.preferred-height;
+    background: Palette.background;
+
+    // 0 = principal, 1 = avancado, 2 = sobre
+    in-out property <int> page: 0;
+
+    in-out property <ConnState> state: ConnState.disconnected;
+    // Verdadeiro enquanto o cliente esta ativo (inclusive tentando reconectar).
+    in property <bool> running: false;
+    in-out property <string> phone-ip;
+    in-out property <float> gain-db: 0;
+    in-out property <bool> monitor: false;
+    // Nivel do microfone, de 0 a 1.
+    in property <float> level: 0;
+    // Linha de detalhe abaixo do status (ex.: motivo do erro).
+    in property <string> detail;
+
+    // Campos da tela Avancado (preenchidos pelo Rust ao abrir).
+    in-out property <int> adv-control-port: 8125;
+    in-out property <int> adv-udp-port: 60000;
+    in-out property <int> adv-max-buffer: 200;
+    in property <[string]> outputs;
+    in-out property <int> adv-output-index: 0;
+
+    // Implementados em Rust: limpa o que foi digitado e valida o IP.
+    pure callback sanitize-ip(string) -> string;
+    pure callback is-valid-ip(string) -> bool;
+
+    callback connect-clicked();
+    callback disconnect-clicked();
+    callback advanced-clicked();
+    callback advanced-save();
+    callback advanced-defaults();
+    callback gain-changed(float);
+    callback gain-released(float);
+    callback monitor-toggled(bool);
+
+    property <bool> busy: root.running;
+    property <bool> ip-ok: root.is-valid-ip(root.phone-ip);
+    property <color> state-color: root.state == ConnState.connected ? #2eb84f
+        : root.state == ConnState.connecting ? #e6a817
+        : root.state == ConnState.error ? #d93a3a
+        : #8a8a8a;
+    property <string> state-text: root.state == ConnState.connected ? "Conectado"
+        : root.state == ConnState.connecting ? "Conectando..."
+        : root.state == ConnState.error ? "Sem conexão"
+        : "Desconectado";
+
+    // Layout raiz: faz a janela abrir no tamanho que a tela atual precisa
+    // (um `if` solto direto na Window nao informa seu tamanho a ela).
+    content := VerticalLayout {
+        alignment: start;
+
+        // ---------------------------------------------------------------- Principal
+        if root.page == 0: VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                Title { text: "mic"; }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: "Avançado";
+                    clicked => { root.advanced-clicked(); }
+                }
+            }
+
+            // Status
+            Card {
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: root.state-color;
+                            animate background { duration: 200ms; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: root.state-text;
+                            font-size: 17px;
+                            font-weight: 600;
+                        }
+                        // `if` (e nao `visible`) para a linha nao ocupar espaco quando vazia.
+                        if root.detail != "": Caption {
+                            text: root.detail;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // Conexao
+            VerticalLayout {
+                spacing: 6px;
+                Caption { text: "IP do celular (aparece no app WO Mic)"; }
+                LineEdit {
+                    text <=> root.phone-ip;
+                    placeholder-text: "ex.: 192.168.0.246";
+                    enabled: !root.busy;
+                    edited(typed) => {
+                        let clean = root.sanitize-ip(typed);
+                        if clean != typed { self.text = clean; }
+                    }
+                    accepted => { if root.ip-ok { root.connect-clicked(); } }
+                }
+                if !root.ip-ok && root.phone-ip != "": Text {
+                    text: "IP inválido. Use o formato 192.168.0.246";
+                    font-size: 12px;
+                    color: #d93a3a;
+                }
+            }
+            Button {
+                text: root.busy ? "Desconectar" : "Conectar";
+                primary: !root.busy;
+                enabled: root.busy || root.ip-ok;
+                clicked => {
+                    if root.busy { root.disconnect-clicked(); } else { root.connect-clicked(); }
+                }
+            }
+
+            // Microfone
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    Text { text: "Microfone"; font-weight: 600; }
+
+                    // Medidor de nivel
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Palette.foreground.with-alpha(0.12);
+                        Rectangle {
+                            x: 0;
+                            height: parent.height;
+                            width: parent.width * clamp(root.level, 0, 1);
+                            border-radius: 4px;
+                            background: root.level > 0.9 ? #d93a3a : #2eb84f;
+                            animate width { duration: 80ms; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text { text: "Volume"; vertical-alignment: center; }
+                        Slider {
+                            minimum: -12;
+                            maximum: 12;
+                            value <=> root.gain-db;
+                            changed(v) => { root.gain-changed(v); }
+                            released(v) => { root.gain-released(v); }
+                        }
+                        Text {
+                            text: (root.gain-db > 0 ? "+" : "") + Math.round(root.gain-db) + " dB";
+                            min-width: 48px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Switch {
+                        text: "Ouvir no alto-falante";
+                        checked <=> root.monitor;
+                        toggled => { root.monitor-toggled(self.checked); }
+                    }
+                }
+            }
+
+            Caption {
+                text: "Nos outros programas, escolha o microfone \"CABLE Output\".";
+                wrap: word-wrap;
+            }
+        }
+
+        // ---------------------------------------------------------------- Avancado
+        if root.page == 1: VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                Title { text: "Avançado"; }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: "Sobre";
+                    clicked => { root.page = 2; }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: "Conexão"; font-weight: 600; }
+                    GridLayout {
+                        spacing: 10px;
+                        Row {
+                            FieldLabel { text: "Porta de controle"; }
+                            SpinBox {
+                                minimum: 1;
+                                maximum: 65535;
+                                value <=> root.adv-control-port;
+                            }
+                        }
+                        Row {
+                            FieldLabel { text: "Porta de áudio"; }
+                            SpinBox {
+                                minimum: 1;
+                                maximum: 65535;
+                                value <=> root.adv-udp-port;
+                            }
+                        }
+                    }
+                    Caption {
+                        text: "A porta de controle precisa ser a mesma configurada no app do celular.";
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: "Áudio"; font-weight: 600; }
+                    VerticalLayout {
+                        spacing: 6px;
+                        Caption { text: "Saída (microfone virtual)"; }
+                        ComboBox {
+                            model: root.outputs;
+                            current-index <=> root.adv-output-index;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        FieldLabel { text: "Latência máxima (ms)"; }
+                        SpinBox {
+                            minimum: 100;
+                            maximum: 1000;
+                            step-size: 10;
+                            value <=> root.adv-max-buffer;
+                        }
+                    }
+                    Caption {
+                        text: "Valores maiores evitam cortes em Wi-Fi instável, mas aumentam o atraso.";
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.running: Caption {
+                text: "As mudanças valem na próxima conexão.";
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "Restaurar padrão";
+                    clicked => { root.advanced-defaults(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: "Cancelar";
+                    clicked => { root.page = 0; }
+                }
+                Button {
+                    text: "Salvar";
+                    primary: true;
+                    clicked => { root.advanced-save(); }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- Sobre
+        if root.page == 2: VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+
+            Title { text: "Sobre"; }
+            Text {
+                text: "mic: cliente de PC para o app WO Mic.\nProjeto pessoal, sem relação com os autores do WO Mic.";
+                wrap: word-wrap;
+            }
+            AboutSlint { }
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: "Voltar";
+                    clicked => { root.page = 1; }
+                }
+            }
+        }
+    }
+}
+
+// Icone na bandeja (perto do relogio). Clique esquerdo abre a janela; direito mostra o menu.
+// Fica por ultimo no arquivo: o Slint gera as janelas exportadas e tambem o ultimo componente.
+export component AppTray inherits SystemTrayIcon {
+    in property <image> status-icon;
+    in property <string> status-text;
+
+    callback open();
+    callback quit();
+
+    icon: root.status-icon;
+    tooltip: "mic: " + root.status-text;
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem {
+            title: "Abrir";
+            activated => { root.open(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Sair";
+            activated => { root.quit(); }
+        }
+    }
+}

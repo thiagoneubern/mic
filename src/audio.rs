@@ -54,6 +54,19 @@ pub fn list_output_devices() -> Result<()> {
     Ok(())
 }
 
+/// Nomes de todos os dispositivos de saida, na ordem do Windows.
+pub fn output_device_names() -> Vec<String> {
+    cpal::default_host()
+        .output_devices()
+        .map(|devices| devices.map(|d| device_name(&d)).collect())
+        .unwrap_or_default()
+}
+
+/// Saida padrao do Windows (normalmente os alto-falantes ou fones).
+pub fn default_output_device() -> Option<Device> {
+    cpal::default_host().default_output_device()
+}
+
 /// Procura um dispositivo de saida cujo nome contenha `needle` (sem diferenciar maiusculas).
 pub fn find_output_device(needle: &str) -> Result<Device> {
     let host = cpal::default_host();

@@ -87,9 +87,10 @@ fn connect(args: &[String]) -> Result<()> {
         control_port: cfg.control_port,
         udp_port: cfg.udp_port,
         max_buffer_ms: cfg.max_buffer_ms,
-        gain_db: cfg.gain_db,
+        controls: Arc::new(net::Controls::new(cfg.gain_db, false)),
     };
-    net::run(&settings, &out, &mut prod, &stop, &|event| {
+    let mut sinks = net::Sinks { mic: &mut prod, monitor: None };
+    net::run(&settings, &out, &mut sinks, &stop, &|event| {
         if let net::Event::Log(line) = event {
             println!("{line}");
         }
