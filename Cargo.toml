@@ -2,6 +2,9 @@
 name = "mic"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+description = "Cliente de PC (Windows) para o app WO Mic do celular"
+repository = "https://github.com/thiagoneubern/mic"
 
 [dependencies]
 anyhow = "1.0.105"

@@ -292,7 +292,14 @@ fn receive(
 
     while alive.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
         if last_packet.elapsed() > AUDIO_TIMEOUT {
-            bail!("nenhum audio ha {} s", AUDIO_TIMEOUT.as_secs());
+            if c.packets == 0 {
+                // O celular aceitou a conexao, mas nada chegou: quase sempre e o firewall.
+                bail!(
+                    "o celular conectou, mas o áudio não chegou. Verifique se a rede está como \
+                     Privada no Windows e se o Firewall permite o mic"
+                );
+            }
+            bail!("o áudio parou de chegar há {} s", AUDIO_TIMEOUT.as_secs());
         }
         if last_stats.elapsed() >= STATS_EVERY {
             let underruns = out.stats.underruns.load(Ordering::Relaxed) - underruns_at_start;

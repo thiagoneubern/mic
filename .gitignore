@@ -8,3 +8,8 @@
 # Configuracao e log locais
 mic.toml
 mic.log
+
+# Instalador: saida gerada e pacotes de terceiros baixados localmente
+/dist/
+/vendor/
+/THIRD-PARTY-LICENSES.html

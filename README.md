@@ -7,6 +7,15 @@ programa (Discord, OBS, Meet…) pode usar. Testado com iPhone; Android ainda n�
 Projeto pessoal, sem relação com o WO Mic. O protocolo foi obtido por engenharia reversa e está
 documentado em [docs/protocolo-womic.md](docs/protocolo-womic.md).
 
+## Baixar e instalar
+
+1. Baixe o `mic-setup-<versão>.exe` na página de
+   [Releases](https://github.com/thiagoneubern/mic/releases) e execute.
+2. O instalador inclui o [VB-CABLE](https://vb-cable.com) (microfone virtual da VB-Audio). Se ele
+   ainda não estiver no PC, a janela dele abre: clique em **Install Driver** e reinicie no final.
+3. Como o instalador não tem assinatura digital paga, o Windows pode mostrar "O Windows protegeu o
+   computador". Clique em **Mais informações → Executar assim mesmo**.
+
 ## Como funciona
 
 ```
@@ -33,15 +42,26 @@ cargo build --release
 
 Gera `target\release\micapp.exe` (aplicativo com janela) e `target\release\mic.exe` (terminal).
 
-## Instalar
+## Gerar o instalador
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+```
+
+Gera `dist\mic-setup-<versão>.exe` (e o `.sha256`). Precisa do
+[Inno Setup 7](https://jrsoftware.org/inno-setup) (`winget install --id JRSoftware.InnoSetup.7 -e`),
+do `cargo-about` (`cargo install cargo-about --locked --features cli`) e do pacote oficial do
+VB-CABLE (`VBCABLE_Driver_Pack*.zip`) na pasta `vendor\`. A versão vem do `Cargo.toml`.
+
+## Instalar a partir do código (desenvolvimento)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
 Compila e copia os programas para `%LOCALAPPDATA%\Programs\mic`, com atalho **mic** no menu
-Iniciar. Não precisa de administrador. Para atualizar, rode o mesmo comando de novo. Para remover,
-use `scripts\uninstall.ps1`.
+Iniciar, sem administrador. Para remover, use `scripts\uninstall.ps1`. Não use junto com o
+instalador oficial.
 
 ## Usar
 
@@ -84,3 +104,9 @@ As preferências (IP, volume, portas, saída) ficam em `%APPDATA%\mic\mic.toml`.
 | `scripts/` | Instalação e remoção |
 | `tools/pcap2opus` | Converte uma captura em arquivo `.opus` |
 | `docs/` | Especificação do protocolo |
+
+## Licença
+
+Código sob a licença [MIT](LICENSE). Bibliotecas de terceiros mantêm as próprias licenças: a
+interface usa o [Slint](https://slint.dev) (licença Royalty-free, com crédito na tela **Sobre**) e
+o áudio usa a [libopus](https://opus-codec.org) (licença BSD).

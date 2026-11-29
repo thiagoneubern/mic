@@ -1,0 +1,21 @@
+mic - use o celular como microfone no PC
+
+O que sera instalado:
+
+  - mic: o programa que recebe o audio do app WO Mic do celular.
+
+  - VB-CABLE (somente se ainda nao estiver instalado): o microfone virtual
+    usado pelo mic. O VB-CABLE e um programa da VB-Audio Software
+    (www.vb-cable.com), distribuido aqui sem alteracoes. E um software
+    "donationware": se ele for util para voce, considere apoiar o autor
+    no site oficial. Quando a janela dele abrir, clique em "Install Driver".
+    Depois sera preciso reiniciar o computador.
+
+Como usar depois de instalar:
+
+  1. No celular, abra o app WO Mic, escolha Wi-Fi e toque em Start.
+  2. Abra o mic pelo menu Iniciar, digite o IP mostrado no celular e
+     clique em Conectar.
+  3. No Discord, OBS, Meet etc., escolha o microfone "CABLE Output".
+
+O mic e um projeto independente, sem relacao com os autores do WO Mic.

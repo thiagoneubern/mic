@@ -1,0 +1,39 @@
+# Configuracao do cargo-about: gera THIRD-PARTY-LICENSES.html com as licencas das
+# bibliotecas embutidas nos executaveis (vai junto no instalador).
+#
+#   cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html
+
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Licencas aceitas, em ordem de preferencia quando a biblioteca oferece opcoes ("A OR B").
+# O Slint e usado sob a "Royalty-free 2.0" (exige o credito na tela Sobre), nao sob a GPL.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "LicenseRef-Slint-Royalty-free-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Zlib",
+    "ISC",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "0BSD",
+    "CC0-1.0",
+]
+
+# As bibliotecas do Slint trazem o texto da licenca em LICENSES/, onde o cargo-about nao procura.
+[slint.clarify]
+license = "LicenseRef-Slint-Royalty-free-2.0"
+[[slint.clarify.files]]
+path = "LICENSES/LicenseRef-Slint-Royalty-free-2.0.md"
+license = "LicenseRef-Slint-Royalty-free-2.0"
+checksum = "5167f5056e850419106ab6265efbdca7cba4d99c849d1445ca0bbf6a1e2315fe"
+
+[i-slint-core.clarify]
+license = "LicenseRef-Slint-Royalty-free-2.0"
+[[i-slint-core.clarify.files]]
+path = "LICENSES/LicenseRef-Slint-Royalty-free-2.0.md"
+license = "LicenseRef-Slint-Royalty-free-2.0"
+checksum = "5167f5056e850419106ab6265efbdca7cba4d99c849d1445ca0bbf6a1e2315fe"
