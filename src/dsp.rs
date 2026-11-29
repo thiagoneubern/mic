@@ -1,11 +1,13 @@
 //! "Melhorar voz": tratamento do audio do celular antes de ir para o microfone virtual.
 //!
-//!   filtro de graves (80 Hz) -> reducao de ruido (RNNoise) -> nivelador de volume
+//!   filtro de graves (80 Hz) -> reducao de ruido (RNNoise) -> nivelador de loudness
+//!   (depois do volume do usuario, o `PeakLimiter` segura os picos)
 //!
 //! Tudo em 48 kHz mono, a taxa do WO Mic. A reducao de ruido usa o `nnnoiseless`, traducao
 //! para Rust do RNNoise da Xiph (https://gitlab.xiph.org/xiph/rnnoise), que tambem informa a
 //! probabilidade de haver voz em cada bloco; o nivelador so se ajusta quando ha voz, para nao
-//! aumentar o ruido nas pausas.
+//! aumentar o ruido nas pausas. O nivelador mede o volume como o ouvido percebe, pela
+//! ponderacao K da ITU-R BS.1770.
 
 use nnnoiseless::DenoiseState;
 
@@ -14,55 +16,117 @@ use crate::audio::SOURCE_RATE;
 /// Tamanho do bloco do RNNoise: 480 amostras = 10 ms a 48 kHz.
 pub const FRAME: usize = DenoiseState::FRAME_SIZE;
 
-/// Filtro passa-altas de 2a ordem (biquad, formulas do "Audio EQ Cookbook" de R. Bristow-Johnson).
-pub struct HighPass {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
+/// Filtro IIR de 2a ordem (forma direta II transposta), coeficientes normalizados (a0 = 1).
+#[derive(Clone)]
+struct Biquad {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
 }
+
+impl Biquad {
+    const fn new(b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) -> Self {
+        Self { b0, b1, b2, a1, a2, z1: 0.0, z2: 0.0 }
+    }
+
+    fn step(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+/// Filtro passa-altas de 2a ordem (formulas do "Audio EQ Cookbook" de R. Bristow-Johnson).
+pub struct HighPass(Biquad);
 
 impl HighPass {
     pub fn new(cutoff_hz: f32, sample_rate: f32) -> Self {
-        let w0 = 2.0 * std::f32::consts::PI * cutoff_hz / sample_rate;
+        let w0 = 2.0 * std::f64::consts::PI * f64::from(cutoff_hz) / f64::from(sample_rate);
         let (sin, cos) = w0.sin_cos();
-        let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2); // Q = 0,707 (Butterworth)
+        let alpha = sin / (2.0 * std::f64::consts::FRAC_1_SQRT_2); // Q = 0,707 (Butterworth)
         let a0 = 1.0 + alpha;
-        Self {
-            b0: (1.0 + cos) / 2.0 / a0,
-            b1: -(1.0 + cos) / a0,
-            b2: (1.0 + cos) / 2.0 / a0,
-            a1: -2.0 * cos / a0,
-            a2: (1.0 - alpha) / a0,
-            z1: 0.0,
-            z2: 0.0,
-        }
+        Self(Biquad::new(
+            (1.0 + cos) / 2.0 / a0,
+            -(1.0 + cos) / a0,
+            (1.0 + cos) / 2.0 / a0,
+            -2.0 * cos / a0,
+            (1.0 - alpha) / a0,
+        ))
     }
 
     pub fn process(&mut self, samples: &mut [f32]) {
-        // Forma direta II transposta.
         for x in samples {
-            let y = self.b0 * *x + self.z1;
-            self.z1 = self.b1 * *x - self.a1 * y + self.z2;
-            self.z2 = self.b2 * *x - self.a2 * y;
-            *x = y;
+            *x = self.0.step(f64::from(*x)) as f32;
         }
     }
 }
 
-/// Nivelador automatico de volume: leva a voz para um nivel constante.
+/// Ponderacao K da ITU-R BS.1770 (Anexo 1, coeficientes para 48 kHz): filtro de prateleira que
+/// modela a cabeca, seguido do passa-altas "RLB".
+#[derive(Clone)]
+pub struct KWeighting {
+    shelf: Biquad,
+    rlb: Biquad,
+}
+
+impl KWeighting {
+    pub fn new() -> Self {
+        Self {
+            shelf: Biquad::new(
+                1.535_124_859_586_97,
+                -2.691_696_189_406_38,
+                1.198_392_810_852_85,
+                -1.690_659_293_182_41,
+                0.732_480_774_215_85,
+            ),
+            rlb: Biquad::new(1.0, -2.0, 1.0, -1.990_047_454_833_98, 0.990_072_250_366_21),
+        }
+    }
+
+    /// Media quadratica do bloco depois da ponderacao K.
+    pub fn mean_square(&mut self, block: &[f32]) -> f64 {
+        let sum: f64 = block
+            .iter()
+            .map(|&x| {
+                let y = self.rlb.step(self.shelf.step(f64::from(x)));
+                y * y
+            })
+            .sum();
+        sum / block.len().max(1) as f64
+    }
+
+    /// Loudness em LKFS (= LUFS) de uma media quadratica ponderada, canal mono.
+    pub fn loudness(mean_square: f64) -> f64 {
+        -0.691 + 10.0 * (mean_square + 1e-12).log10()
+    }
+}
+
+impl Default for KWeighting {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Nivelador automatico: leva a voz a uma loudness constante (ITU-R BS.1770).
 pub struct Leveler {
     gain: f32,
+    k: KWeighting,
+    /// Media quadratica ponderada da voz, suavizada em ~400 ms (janela "momentary" da norma).
+    smoothed_ms: Option<f64>,
 }
 
 impl Leveler {
-    /// Nivel alvo da voz: -20 dBFS (RMS).
-    const TARGET_RMS: f32 = 0.1;
-    /// Limites do ajuste: -6 dB a +12 dB.
-    const MIN_GAIN: f32 = 0.5;
+    /// Loudness alvo da voz, em LUFS.
+    const TARGET_LUFS: f64 = -20.0;
+    /// Constante de tempo da medicao, em blocos de 10 ms (400 ms).
+    const WINDOW_BLOCKS: f64 = 40.0;
+    /// Limites do ajuste: -12 dB (voz forte ou celular perto da boca) a +12 dB.
+    const MIN_GAIN: f32 = 0.25;
     const MAX_GAIN: f32 = 4.0;
     /// Velocidade por bloco de 10 ms: abaixa rapido (evita estourar), sobe devagar.
     const ATTACK: f32 = 0.3;
@@ -71,7 +135,7 @@ impl Leveler {
     const VOICE: f32 = 0.6;
 
     pub fn new() -> Self {
-        Self { gain: 1.0 }
+        Self { gain: 1.0, k: KWeighting::new(), smoothed_ms: None }
     }
 
     pub fn gain(&self) -> f32 {
@@ -80,13 +144,74 @@ impl Leveler {
 
     /// Ajusta um bloco. `voice` e a probabilidade de haver voz (0 a 1).
     pub fn process(&mut self, block: &mut [f32], voice: f32) {
-        let rms = (block.iter().map(|x| x * x).sum::<f32>() / block.len().max(1) as f32).sqrt();
-        if voice >= Self::VOICE && rms > 1e-4 {
-            let wanted = (Self::TARGET_RMS / rms).clamp(Self::MIN_GAIN, Self::MAX_GAIN);
+        // O filtro K roda sempre, para o estado dele acompanhar o sinal.
+        let ms = self.k.mean_square(block);
+        if voice >= Self::VOICE && ms > 1e-9 {
+            let smoothed = match self.smoothed_ms {
+                Some(s) => s + (ms - s) / Self::WINDOW_BLOCKS,
+                None => ms, // primeira voz: reage na hora
+            };
+            self.smoothed_ms = Some(smoothed);
+            let loudness = KWeighting::loudness(smoothed);
+            let wanted = (10f64.powf((Self::TARGET_LUFS - loudness) / 20.0) as f32)
+                .clamp(Self::MIN_GAIN, Self::MAX_GAIN);
             let speed = if wanted < self.gain { Self::ATTACK } else { Self::RELEASE };
             self.gain += (wanted - self.gain) * speed;
         }
         block.iter_mut().for_each(|x| *x *= self.gain);
+    }
+}
+
+/// Limitador de picos com antecipacao: nenhum valor passa de `CEILING`.
+///
+/// O sinal sai atrasado `LOOKAHEAD` amostras (1,5 ms); nesse intervalo o limitador ja ve o pico
+/// que vem e abaixa o ganho antes dele, sem distorcer. Depois o ganho volta suavemente
+/// (~50 ms). O teto de -1 dBFS e por amostra: a norma BS.1770 mede picos "reais" entre
+/// amostras com sobreamostragem; -1 dBFS deixa uma folga para isso.
+pub struct PeakLimiter {
+    delay: [f32; Self::LOOKAHEAD],
+    /// Ganho que cada amostra no atraso precisa (1 = nada a fazer).
+    need: [f32; Self::LOOKAHEAD],
+    pos: usize,
+    gain: f32,
+}
+
+impl PeakLimiter {
+    pub const LOOKAHEAD: usize = 72; // 1,5 ms a 48 kHz
+    /// -1 dBFS.
+    pub const CEILING: f32 = 0.891_250_9;
+    /// Retorno do ganho por amostra (constante de tempo de 50 ms).
+    const RELEASE: f32 = 1.0 / (0.050 * 48_000.0);
+
+    pub fn new() -> Self {
+        Self { delay: [0.0; Self::LOOKAHEAD], need: [1.0; Self::LOOKAHEAD], pos: 0, gain: 1.0 }
+    }
+
+    pub fn process(&mut self, samples: &mut [f32]) {
+        for x in samples {
+            let peak = x.abs();
+            let needed = if peak > Self::CEILING { Self::CEILING / peak } else { 1.0 };
+            let out = self.delay[self.pos];
+            let out_need = self.need[self.pos];
+            self.delay[self.pos] = *x;
+            self.need[self.pos] = needed;
+            self.pos = (self.pos + 1) % Self::LOOKAHEAD;
+
+            // O menor ganho exigido pela amostra que sai agora e por todas que estao por vir.
+            let target = self.need.iter().copied().fold(out_need, f32::min);
+            if target < self.gain {
+                self.gain = target;
+            } else {
+                self.gain += (target - self.gain) * Self::RELEASE;
+            }
+            *x = out * self.gain;
+        }
+    }
+}
+
+impl Default for PeakLimiter {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -236,6 +361,52 @@ mod tests {
 
     fn db(ratio: f32) -> f32 {
         20.0 * ratio.log10()
+    }
+
+    #[test]
+    fn k_weighting_matches_the_standard_reference() {
+        // BS.1770: um seno de 997 Hz em 0 dBFS num canal mede -3,01 LKFS.
+        let tone = sine(997.0, 1.0, 48_000 * 3);
+        let mut k = KWeighting::new();
+        let _ = k.mean_square(&tone[..48_000]); // estabiliza o filtro
+        let l = KWeighting::loudness(k.mean_square(&tone[48_000..]));
+        assert!((l + 3.01).abs() < 0.05, "loudness {l:.3} LKFS");
+    }
+
+    #[test]
+    fn k_weighting_boosts_highs_and_cuts_lows() {
+        let level = |freq: f32| {
+            let tone = sine(freq, 0.5, 48_000 * 2);
+            let mut k = KWeighting::new();
+            let _ = k.mean_square(&tone[..48_000]);
+            KWeighting::loudness(k.mean_square(&tone[48_000..]))
+        };
+        let (low, mid, high) = (level(40.0), level(1000.0), level(4000.0));
+        assert!(low < mid - 3.0, "40 Hz {low:.1} vs 1 kHz {mid:.1}");
+        assert!(high > mid + 2.0, "4 kHz {high:.1} vs 1 kHz {mid:.1}");
+    }
+
+    #[test]
+    fn limiter_never_exceeds_the_ceiling() {
+        let mut x = sine(200.0, 0.3, 48_000);
+        // Picos de 2x o fundo de escala no meio.
+        for v in &mut x[20_000..21_000] {
+            *v *= 6.0;
+        }
+        let mut lim = PeakLimiter::new();
+        lim.process(&mut x);
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak <= PeakLimiter::CEILING + 1e-6, "pico {peak}");
+    }
+
+    #[test]
+    fn limiter_leaves_normal_audio_untouched() {
+        let input = sine(200.0, 0.3, 10_000);
+        let mut x = input.clone();
+        PeakLimiter::new().process(&mut x);
+        let lag = PeakLimiter::LOOKAHEAD;
+        let max_diff = (lag..x.len()).map(|i| (x[i] - input[i - lag]).abs()).fold(0f32, f32::max);
+        assert!(max_diff < 1e-6, "alterou o sinal: {max_diff}");
     }
 
     #[test]
@@ -427,6 +598,24 @@ mod delay_probe {
                 input.extend_from_slice(&pcm[..n]);
             }
         }
+        // Variacao da loudness entre as palavras: desvio padrao da loudness de janelas de 400 ms
+        // com voz (quanto menor, mais constante o volume).
+        let spread = |x: &[f32]| {
+            let mut k = KWeighting::new();
+            let values: Vec<f64> = x[48_000 * 2..48_000 * 11]
+                .chunks(19_200)
+                .map(|w| KWeighting::loudness(k.mean_square(w)))
+                .filter(|l| *l > -40.0)
+                .collect();
+            let mean = values.iter().sum::<f64>() / values.len() as f64;
+            (values.iter().map(|l| (l - mean).powi(2)).sum::<f64>() / values.len() as f64).sqrt()
+        };
+        println!("variacao da loudness da voz (desvio): sem {:.1} LU", spread(&input));
+        let voice_lufs = |x: &[f32]| {
+            let mut k = KWeighting::new();
+            KWeighting::loudness(k.mean_square(&x[48_000 * 2..48_000 * 11]))
+        };
+        println!("loudness da voz: sem tratamento {:.1} LUFS", voice_lufs(&input));
         let db = |x: &[f32]| 10.0 * ((x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32) + 1e-12).log10();
         let silence = 48_000 * 14..48_000 * 18; // so ruido de fundo
         let voice = 48_000 * 2..48_000 * 11; // contagem de 1 a 10
@@ -439,10 +628,13 @@ mod delay_probe {
                 enh.process(chunk, &mut out);
             }
             println!(
-                "{:<14} | ruido {:6.1} dB | voz {:6.1} dB",
+                "{:<14} | ruido {:6.1} dB | voz {:6.1} dB ({:.1} LUFS) | variacao da voz {:.1} LU | ganho final {:.2}",
                 level.label(),
                 db(&out[silence.clone()]),
-                db(&out[voice.clone()])
+                db(&out[voice.clone()]),
+                voice_lufs(&out),
+                spread(&out),
+                enh.leveler_gain()
             );
         }
     }

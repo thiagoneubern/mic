@@ -87,8 +87,9 @@ Na tela **Avançado**, a opção **Iniciar com o Windows** faz o mic abrir na ba
 Windows e conectar sozinho ao último celular.
 
 A opção **Melhorar voz** (cartão Microfone) corta graves abaixo de 80 Hz, reduz o ruído de fundo
-com o [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) (via `nnnoiseless`) e nivela o volume da
-voz. Acrescenta 10 ms de atraso. A **Redução de ruído** tem três níveis: Leve (até 10 dB), Médio
+com o [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) (via `nnnoiseless`), nivela o volume da voz
+em -20 LUFS (medido pela ponderação K da [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770))
+e segura os picos em -1 dBFS com um limitador. Acrescenta cerca de 12 ms de atraso. A **Redução de ruído** tem três níveis: Leve (até 10 dB), Médio
 (até 18 dB) e Forte (sem limite, o padrão); os níveis menores soam mais naturais em ambientes
 muito barulhentos.
 

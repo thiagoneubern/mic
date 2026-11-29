@@ -372,6 +372,7 @@ fn receive(
     let underruns_at_start = out.stats.underruns.load(Ordering::Relaxed);
 
     let mut enhancer = dsp::VoiceEnhancer::new();
+    let mut limiter = dsp::PeakLimiter::new();
     let mut enhanced = Vec::with_capacity(BLOCK * 7);
 
     let mut deliver = |pcm: &mut [f32], c: &mut Counters| {
@@ -392,8 +393,12 @@ fn receive(
         if gain != 1.0 {
             pcm.iter_mut().for_each(|x| *x *= gain);
         }
+        if enhancing {
+            // Depois do volume do usuario: segura os picos em -1 dBFS sem distorcer.
+            limiter.process(pcm);
+        }
         if gain != 1.0 || enhancing {
-            clip.apply(pcm); // evita distorcao dura quando o volume passa de 1.0
+            clip.apply(pcm); // ultima protecao contra distorcao dura acima de 1.0
         }
         let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
         controls.set_level_rms(rms);
