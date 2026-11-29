@@ -1,0 +1,71 @@
+# Gera o instalador e cria uma Release em rascunho quando uma tag "v*" e enviada.
+#
+#   1. Mude a "version" no Cargo.toml (ex.: 0.2.0) e faca commit.
+#   2. git tag v0.2.0
+#   3. git push origin main v0.2.0
+#   4. Revise o rascunho em github.com/thiagoneubern/mic/releases e clique em Publish.
+#
+# Tambem da para rodar manualmente (aba Actions > Release > Run workflow): ai so gera o
+# instalador como artefato para teste, sem criar Release.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # criar a Release e anexar os arquivos
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Conferir se a tag bate com o Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "A tag $env:GITHUB_REF_NAME nao corresponde a versao $version do Cargo.toml"
+          }
+
+      - name: Atualizar o Rust
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Instalar o cargo-about
+        shell: pwsh
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+
+      - name: Gerar o instalador
+        shell: pwsh
+        run: ./scripts/build-release.ps1
+
+      - name: Guardar o instalador (execucao manual)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mic-setup
+          path: |
+            dist/mic-setup-*.exe
+            dist/mic-setup-*.exe.sha256
+            dist/release-notes.md
+
+      - name: Criar a Release (rascunho)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          gh release create $env:GITHUB_REF_NAME `
+            "dist/mic-setup-$version.exe" "dist/mic-setup-$version.exe.sha256" `
+            --draft --title "mic $version" --notes-file dist/release-notes.md

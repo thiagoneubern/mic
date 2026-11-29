@@ -51,7 +51,20 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 Gera `dist\mic-setup-<versão>.exe` (e o `.sha256`). Precisa do
 [Inno Setup 7](https://jrsoftware.org/inno-setup) (`winget install --id JRSoftware.InnoSetup.7 -e`),
 do `cargo-about` (`cargo install cargo-about --locked --features cli`) e do pacote oficial do
-VB-CABLE (`VBCABLE_Driver_Pack*.zip`) na pasta `vendor\`. A versão vem do `Cargo.toml`.
+VB-CABLE na pasta `vendor\` (se faltar, o script baixa do site oficial e confere o SHA-256). A
+versão vem do `Cargo.toml`.
+
+## Publicar uma versão
+
+O GitHub Actions ([release.yml](.github/workflows/release.yml)) gera o instalador sozinho:
+
+1. Mude a `version` no `Cargo.toml` (ex.: `0.2.0`) e faça commit.
+2. Crie e envie a tag: `git tag v0.2.0` e `git push origin main v0.2.0`.
+3. Em ~15 minutos aparece um **rascunho** em Releases, com o instalador anexado. Revise as notas e
+   clique em **Publish release**.
+
+Para só testar o build, use **Actions → Release → Run workflow**: o instalador fica disponível
+como artefato, sem criar Release.
 
 ## Instalar a partir do código (desenvolvimento)
 
