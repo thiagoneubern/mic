@@ -250,8 +250,98 @@ fn drain(udp: &UdpSocket) {
 struct Counters {
     packets: u64,
     concealed: u64,
+    corrupt: u64,
     late: u64,
     dropped_for_latency: u64,
+}
+
+/// O que aconteceu com um pacote entregue ao [`PacketDecoder`].
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PushResult {
+    /// Repetido ou chegou depois do seguinte: descartado.
+    late: bool,
+    /// O Opus nao conseguiu decodificar: tratado como perdido.
+    corrupt: bool,
+    /// Blocos recriados pelo Opus (pacotes perdidos ou corrompidos).
+    concealed: u32,
+}
+
+/// Decodifica os pacotes em ordem e recria os que faltam.
+///
+/// Para recriar um pacote perdido (PLC), a libopus pede exatamente a duracao do audio que
+/// faltou (documentacao de `opus_decode`); por isso usamos a duracao do ultimo pacote, e nao o
+/// tamanho do buffer (que recriaria 120 ms por pacote perdido).
+struct PacketDecoder {
+    decoder: opus::Decoder,
+    pcm: Vec<f32>,
+    last_seq: Option<u16>,
+    /// Amostras por pacote, aprendida do ultimo pacote decodificado (20 ms = 960 no WO Mic).
+    frame: usize,
+}
+
+impl PacketDecoder {
+    /// Maior pacote Opus: 120 ms.
+    const MAX_FRAME: usize = BLOCK * 6;
+
+    fn new() -> Result<Self> {
+        Ok(Self {
+            decoder: opus::Decoder::new(SOURCE_RATE, opus::Channels::Mono)?,
+            pcm: vec![0.0; Self::MAX_FRAME],
+            last_seq: None,
+            frame: BLOCK,
+        })
+    }
+
+    /// Entrega o pacote `seq` e chama `out` com cada bloco de audio pronto, em ordem.
+    fn push(&mut self, seq: u16, opus: &[u8], mut out: impl FnMut(&mut [f32])) -> PushResult {
+        let mut result = PushResult::default();
+        if let Some(prev) = self.last_seq {
+            let gap = seq.wrapping_sub(prev);
+            if gap == 0 || gap > 0x8000 {
+                result.late = true;
+                return result;
+            }
+            // Lacunas grandes nao sao recriadas: so ressincroniza.
+            if gap > 1 && gap - 1 <= MAX_CONCEALED {
+                result.concealed += self.conceal(u32::from(gap - 1), &mut out);
+            }
+        }
+        self.last_seq = Some(seq);
+
+        match self.decoder.decode_float(opus, &mut self.pcm, false) {
+            Ok(n) if n > 0 => {
+                self.frame = n;
+                out(&mut self.pcm[..n]);
+            }
+            _ => {
+                result.corrupt = true;
+                result.concealed += self.conceal(1, &mut out);
+            }
+        }
+        result
+    }
+
+    fn conceal(&mut self, count: u32, out: &mut impl FnMut(&mut [f32])) -> u32 {
+        let mut done = 0;
+        for _ in 0..count {
+            if let Ok(n) = self.decoder.decode_float(&[], &mut self.pcm[..self.frame], false)
+                && n > 0
+            {
+                out(&mut self.pcm[..n]);
+                done += 1;
+            }
+        }
+        done
+    }
+}
+
+/// Erros de leitura UDP que nao devem derrubar a conexao.
+fn is_transient_recv_error(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionReset, TimedOut, WouldBlock};
+    // 10040 (WSAEMSGSIZE): no Windows, um datagrama maior que o buffer vira erro. Qualquer
+    // aparelho da rede pode mandar um, entao so ignoramos.
+    const WSAEMSGSIZE: i32 = 10040;
+    matches!(e.kind(), WouldBlock | TimedOut | ConnectionReset) || e.raw_os_error() == Some(WSAEMSGSIZE)
 }
 
 fn receive(
@@ -263,13 +353,11 @@ fn receive(
     stop: &AtomicBool,
     emit: &dyn Fn(Event),
 ) -> Result<()> {
-    let mut decoder = opus::Decoder::new(SOURCE_RATE, opus::Channels::Mono)?;
+    let mut decoder = PacketDecoder::new()?;
     let mut clip = opus::SoftClip::new(opus::Channels::Mono);
     let max_buffer = (SOURCE_RATE * s.max_buffer_ms / 1000) as usize;
     let controls = s.controls.clone();
     let mut buf = [0u8; 2048];
-    let mut pcm = vec![0f32; BLOCK * 6]; // ate 120 ms por pacote
-    let mut last_seq: Option<u16> = None;
     let mut last_packet = Instant::now();
     let mut c = Counters::default();
     let mut last_stats = Instant::now();
@@ -329,15 +417,15 @@ fn receive(
         if last_stats.elapsed() >= STATS_EVERY {
             let underruns = out.stats.underruns.load(Ordering::Relaxed) - underruns_at_start;
             emit(Event::Log(format!(
-                "  pacotes {:6} | perdidos {:3} | atrasados {:3} | descartados {:3} | underruns {:3}",
-                c.packets, c.concealed, c.late, c.dropped_for_latency, underruns
+                "  pacotes {:6} | perdidos {:3} | corrompidos {:3} | atrasados {:3} | descartados {:3} | underruns {:3}",
+                c.packets, c.concealed, c.corrupt, c.late, c.dropped_for_latency, underruns
             )));
             last_stats = Instant::now();
         }
 
         let (n, from) = match udp.recv_from(&mut buf) {
             Ok(r) => r,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) if is_transient_recv_error(&e) => continue,
             Err(e) => return Err(e.into()),
         };
         if from.ip() != s.phone {
@@ -346,25 +434,97 @@ fn receive(
         let Some(pkt) = protocol::parse_audio(&buf[..n]) else { continue };
         last_packet = Instant::now();
 
-        if let Some(prev) = last_seq {
-            let gap = pkt.seq.wrapping_sub(prev);
-            if gap == 0 || gap > 0x8000 {
-                c.late += 1; // repetido ou chegou depois do seguinte: ja passou da hora
-                continue;
-            }
-            if gap > 1 && gap - 1 <= MAX_CONCEALED {
-                for _ in 1..gap {
-                    let samples = decoder.decode_float(&[], &mut pcm, false)?;
-                    deliver(&mut pcm[..samples], &mut c);
-                    c.concealed += 1;
-                }
-            }
+        let result = decoder.push(pkt.seq, pkt.opus, |pcm| deliver(pcm, &mut c));
+        if result.late {
+            c.late += 1;
+            continue;
         }
-        last_seq = Some(pkt.seq);
         c.packets += 1;
-
-        let samples = decoder.decode_float(pkt.opus, &mut pcm, false)?;
-        deliver(&mut pcm[..samples], &mut c);
+        c.concealed += u64::from(result.concealed);
+        c.corrupt += u64::from(result.corrupt);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pacotes Opus reais de 20 ms (mesmo formato do WO Mic: 48 kHz, mono).
+    fn opus_packets(count: usize) -> Vec<Vec<u8>> {
+        let mut enc = opus::Encoder::new(SOURCE_RATE, opus::Channels::Mono, opus::Application::Audio).unwrap();
+        let tone: Vec<f32> = (0..BLOCK).map(|n| 0.2 * (n as f32 * 0.05).sin()).collect();
+        (0..count)
+            .map(|_| {
+                let mut out = vec![0u8; 1500];
+                let len = enc.encode_float(&tone, &mut out).unwrap();
+                out.truncate(len);
+                out
+            })
+            .collect()
+    }
+
+    /// Entrega `(seq, pacote)` em ordem e devolve (amostras produzidas por bloco, resultados).
+    fn run(input: &[(u16, &[u8])]) -> (Vec<usize>, Vec<PushResult>) {
+        let mut dec = PacketDecoder::new().unwrap();
+        let mut blocks = Vec::new();
+        let results = input.iter().map(|(seq, pkt)| dec.push(*seq, pkt, |pcm| blocks.push(pcm.len()))).collect();
+        (blocks, results)
+    }
+
+    #[test]
+    fn lost_packets_are_concealed_with_20_ms_each() {
+        let p = opus_packets(2);
+        // seq 1 e 2 se perderam.
+        let (blocks, results) = run(&[(0, &p[0]), (3, &p[1])]);
+        assert_eq!(blocks, vec![BLOCK; 4], "cada bloco deve ter 20 ms, inclusive os recriados");
+        assert_eq!(results[1].concealed, 2);
+    }
+
+    #[test]
+    fn corrupt_packet_is_concealed_instead_of_failing() {
+        let p = opus_packets(2);
+        let corrupt: &[u8] = &[0xff, 0xff, 0xff];
+        let (blocks, results) = run(&[(0, &p[0]), (1, corrupt), (2, &p[1])]);
+        assert_eq!(blocks, vec![BLOCK; 3]);
+        assert!(results[1].corrupt);
+        assert_eq!(results[1].concealed, 1);
+        assert!(!results[2].corrupt);
+    }
+
+    #[test]
+    fn late_and_duplicate_packets_are_dropped() {
+        let p = opus_packets(3);
+        let (blocks, results) = run(&[(5, &p[0]), (6, &p[1]), (5, &p[2]), (6, &p[2])]);
+        assert_eq!(blocks.len(), 2);
+        assert!(results[2].late && results[3].late);
+    }
+
+    #[test]
+    fn big_gaps_resync_without_inventing_audio() {
+        let p = opus_packets(2);
+        let gap = MAX_CONCEALED + 2; // lacuna maior que o limite
+        let (blocks, results) = run(&[(0, &p[0]), (gap + 1, &p[1])]);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(results[1].concealed, 0);
+    }
+
+    #[test]
+    fn oversized_udp_datagram_does_not_end_the_session() {
+        // Reproduz o ataque: datagrama maior que o buffer de leitura.
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        tx.send_to(&[0u8; 3000], rx.local_addr().unwrap()).unwrap();
+        let mut buf = [0u8; 2048];
+        match rx.recv_from(&mut buf) {
+            Ok(_) => {} // outras plataformas truncam sem erro
+            Err(e) => assert!(is_transient_recv_error(&e), "erro tratado como fatal: {e}"),
+        }
+    }
+
+    #[test]
+    fn real_socket_errors_are_still_fatal() {
+        let e = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(!is_transient_recv_error(&e));
+    }
 }

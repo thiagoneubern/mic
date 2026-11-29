@@ -12,12 +12,19 @@ Versão {{VERSION}} do **mic**: use o celular como microfone no PC com o app **W
 2. Abra o **mic** pelo menu Iniciar, clique em **Procurar** (ou digite o IP que aparece no celular) e depois em **Conectar**.
 3. No Discord, OBS, Meet etc., escolha o microfone **CABLE Output**.
 
-## Novidades da 0.2.0
+## Novidades
 
 - **Procurar:** acha o celular na rede sozinho, sem digitar o IP (e corrige a porta se estiver diferente da padrão)
 - **Melhorar voz:** reduz o ruído de fundo e deixa o volume da voz constante
 - **Iniciar com o Windows:** abre na bandeja e conecta sozinho ao último celular
 - **Latência estável:** compensa a diferença de relógio entre o celular e o PC, sem estalos em sessões longas
+
+## Correções
+
+- Pacotes perdidos no Wi-Fi agora são recriados com a duração certa (antes, cada perda podia acrescentar ~100 ms de atraso)
+- Um pacote de áudio corrompido não derruba mais a conexão
+- Pacotes de rede grandes demais, vindos de qualquer aparelho da rede, não derrubam mais a conexão
+- Corrigidos acentos na mensagem de saída de áudio não encontrada
 
 ## Recursos
 

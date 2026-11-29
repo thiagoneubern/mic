@@ -1,6 +1,6 @@
 [package]
 name = "mic"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 description = "Cliente de PC (Windows) para o app WO Mic do celular"

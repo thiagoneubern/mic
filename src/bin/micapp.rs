@@ -357,7 +357,7 @@ fn connect(app: &mut App, ui: &AppWindow) {
 /// Roda na thread de trabalho: abre o audio e mantem a conexao ate `stop`.
 fn worker(s: &net::Settings, output: &str, stop: &AtomicBool, weak: &Weak<AppWindow>, ip: &str) -> Result<()> {
     let device = audio::find_output_device(output)
-        .with_context(|| format!("saÃ­da \"{output}\" nÃ£o encontrada. O VB-CABLE estÃ¡ instalado?"))?;
+        .with_context(|| format!("saída \"{output}\" não encontrada. O VB-CABLE está instalado?"))?;
     let (mut mic_prod, mic_cons) = HeapRb::<f32>::new(audio::SOURCE_RATE as usize).split();
     let out = audio::start(&device, mic_cons, PREFILL_MS)?;
 
