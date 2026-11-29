@@ -1,0 +1,10 @@
+# Build do Rust
+/target/
+/tools/*/target/
+
+# Capturas de rede e audio gravado (contem a sua voz e dados da sua rede)
+/captures/
+
+# Configuracao e log locais
+mic.toml
+mic.log

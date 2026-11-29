@@ -1,0 +1,15 @@
+[package]
+name = "mic"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
+ctrlc = "3.5.3"
+opus = "0.4.0"
+ringbuf = "0.6.0"
+serde = { version = "1.0.229", features = ["derive"] }
+tao = "0.38.0"
+toml = "1.2.3"
+tray-icon = "0.27.0"
