@@ -93,6 +93,12 @@ e segura os picos em -1 dBFS com um limitador. Acrescenta cerca de 12 ms de atra
 (até 18 dB) e Forte (sem limite, o padrão); os níveis menores soam mais naturais em ambientes
 muito barulhentos.
 
+**Atualizações:** uma vez por dia o mic consulta as Releases deste repositório. Quando há versão
+nova, a tela principal mostra um aviso com **Atualizar agora**: o mic baixa o instalador, confere o
+SHA-256 publicado, abre o instalador (o Windows pede permissão de administrador) e reabre na versão
+nova, com as configurações mantidas. A verificação pode ser desligada em **Avançado**, e a tela
+**Sobre** mostra a versão instalada.
+
 A latência fica estável mesmo em sessões longas: o mic ajusta a velocidade de reprodução em até
 0,5% (imperceptível) para compensar a diferença entre o relógio do celular e o do PC.
 
@@ -112,6 +118,7 @@ As preferências (IP, volume, portas, saída) ficam em `%APPDATA%\mic\mic.toml`.
 | `mic` | Conecta usando o `mic.toml` |
 | `mic connect [ip] [--port N] [--udp N] [--out NOME] [--max-buffer MS] [--gain DB] [--enhance on\|off] [--noise leve\|medio\|forte]` | Conecta sobrescrevendo valores do `mic.toml` |
 | `mic find` | Procura o celular com o WO Mic na rede |
+| `mic check-update [--download]` | Consulta a última versão no GitHub (e baixa e confere o instalador, sem instalar) |
 | `mic list` | Lista os dispositivos de saída |
 | `mic tone [s] [--speed F] [--max-buffer MS] [--out NOME]` | Toca 440 Hz; `--speed` simula a diferença de relógio do celular e mostra o buffer |
 | `mic probe [s] [entrada]` | Mede o nível de uma entrada (padrão: CABLE Output) |
@@ -128,6 +135,7 @@ As preferências (IP, volume, portas, saída) ficam em `%APPDATA%\mic\mic.toml`.
 | `src/discover.rs` | Procura o celular na rede |
 | `src/dsp.rs` | Melhorar voz: filtro de graves, redução de ruído e nivelador |
 | `src/autostart.rs` | Iniciar com o Windows |
+| `src/update.rs` | Verificação, download e instalação de atualizações |
 | `src/main.rs` | `mic.exe` |
 | `src/bin/micapp.rs` | `micapp.exe` (janela e bandeja) |
 | `ui/app.slint` | Interface (Slint, estilo Fluent) |

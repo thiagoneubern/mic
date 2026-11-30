@@ -23,6 +23,7 @@ fn main() -> Result<()> {
         Some("connect") => connect(&args[1..]),
         Some("list") => audio::list_output_devices(),
         Some("find") => find(),
+        Some("check-update") => check_update(args.iter().any(|a| a == "--download")),
         Some("tone") => {
             let secs = arg(1).and_then(|s| s.parse().ok()).unwrap_or(5);
             let speed = flag(&args, "--speed").map(|s| s.parse()).transpose()?.unwrap_or(1.0);
@@ -47,6 +48,7 @@ fn main() -> Result<()> {
             eprintln!("  mic connect [ip] [--port N] [--udp N] [--out NOME] [--max-buffer MS] [--gain DB]");
             eprintln!("                                   igual, mas sobrescreve valores do mic.toml");
             eprintln!("  mic find                         procura o celular com o WO Mic na rede");
+            eprintln!("  mic check-update [--download]    consulta a ultima versao no GitHub (e baixa/confere)");
             eprintln!("  mic list                         lista os dispositivos de saida");
             eprintln!("  mic tone [segundos] [--speed F] [--max-buffer MS] [--out NOME]");
             eprintln!("                                   toca 440 Hz; --speed simula o relogio do celular");
@@ -136,6 +138,32 @@ fn open_output(device_name: &str) -> Result<(audio::Output, HeapProd<f32>)> {
         out.device_channels
     );
     Ok((out, prod))
+}
+
+/// Diagnostico da atualizacao: consulta o GitHub e, com `download`, baixa e confere o SHA-256
+/// do instalador da ultima versao (sem instalar).
+fn check_update(download: bool) -> Result<()> {
+    use mic::update;
+    println!("Versao deste programa: {}", update::CURRENT);
+    let release = update::latest()?;
+    println!("Ultima versao publicada: {}", release.version);
+    println!("  pagina:     {}", release.page_url);
+    println!("  instalador: {}", release.setup_url);
+    if release.version > update::Version::current() {
+        println!("Ha uma versao mais nova.");
+    } else {
+        println!("Este programa ja esta na versao mais recente.");
+    }
+    if download {
+        let start = Instant::now();
+        let path = update::download(&release, |_, _| {})?;
+        println!(
+            "Baixado e conferido (SHA-256 confere) em {:.1} s: {}",
+            start.elapsed().as_secs_f64(),
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 fn find() -> Result<()> {

@@ -65,12 +65,18 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{tmp}\vbcable\VBCABLE_Setup_x64.exe"; WorkingDir: "{tmp}\vbcable"; \
   StatusMsg: "Instalando o VB-CABLE (microfone virtual da VB-Audio, www.vb-cable.com)..."; \
   Flags: waituntilterminated; Check: NeedsVBCable; AfterInstall: VBCableInstallAttempted
-; Libera o audio do celular no Firewall do Windows (somente redes privadas).
+; Libera o audio do celular no Firewall do Windows (somente redes privadas). Apaga antes a regra
+; de uma instalacao anterior, para nao acumular regras repetidas a cada atualizacao.
+Filename: "{sys}\netsh.exe"; \
+  Parameters: "advfirewall firewall delete rule name=""mic"" program=""{app}\micapp.exe"""; \
+  Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; \
   Parameters: "advfirewall firewall add rule name=""mic"" dir=in action=allow program=""{app}\micapp.exe"" enable=yes profile=private"; \
   StatusMsg: "Configurando o Firewall do Windows..."; Flags: runhidden waituntilterminated
 ; runasoriginaluser: abre como o usuario normal, nao como administrador (o instalador e admin).
 Filename: "{app}\micapp.exe"; Description: "{cm:LaunchProgram,mic}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: not NeedRestartAfterVBCable
+; Atualizacao pelo proprio app (/AUTOUPDATE, em modo silencioso): reabre o mic no fim.
+Filename: "{app}\micapp.exe"; Flags: nowait runasoriginaluser; Check: IsAutoUpdate
 
 [UninstallRun]
 ; O micapp pode estar escondido na bandeja; fecha antes de remover os arquivos.
@@ -100,6 +106,12 @@ end;
 function NeedRestartAfterVBCable(): Boolean;
 begin
   Result := VBCableInstalledNow;
+end;
+
+{ Instalador aberto pelo botao "Atualizar agora" do app (ver src/update.rs, INSTALLER_ARGS). }
+function IsAutoUpdate(): Boolean;
+begin
+  Result := Pos('/AUTOUPDATE', Uppercase(GetCmdTail())) > 0;
 end;
 
 { Ao atualizar, fecha o micapp (pode estar escondido na bandeja) para substituir o executavel. }

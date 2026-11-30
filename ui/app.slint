@@ -43,6 +43,21 @@ export component AppWindow inherits Window {
     in-out property <float> gain-db: 0;
     in-out property <bool> monitor: false;
     in-out property <bool> enhance: false;
+    // Atualizacao.
+    in property <string> app-version;
+    // Verificando ou baixando uma atualizacao.
+    in property <bool> update-busy: false;
+    // Resultado da verificacao manual (tela Sobre).
+    in property <string> update-message;
+    // Versao nova disponivel ("" = nenhuma); mostra o aviso na tela principal.
+    in property <string> update-version;
+    // Andamento do download ou erro, mostrado no aviso.
+    in property <string> update-progress;
+    in-out property <bool> adv-check-updates: true;
+    callback check-updates-clicked();
+    callback update-now-clicked();
+    callback update-notes-clicked();
+
     // Intensidade da reducao de ruido: 0 = leve, 1 = medio, 2 = forte.
     in-out property <int> noise-index: 2;
     // Nivel do microfone, de 0 a 1.
@@ -103,6 +118,40 @@ export component AppWindow inherits Window {
                 Button {
                     text: "Avançado";
                     clicked => { root.advanced-clicked(); }
+                }
+            }
+
+            // Aviso de atualizacao
+            if root.update-version != "": Rectangle {
+                background: Palette.accent-background.with-alpha(0.12);
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Palette.accent-background;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: "Nova versão " + root.update-version + " disponível";
+                        font-weight: 600;
+                    }
+                    if root.update-progress != "": Caption {
+                        text: root.update-progress;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: "Novidades";
+                            clicked => { root.update-notes-clicked(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button {
+                            text: "Atualizar agora";
+                            primary: true;
+                            enabled: !root.update-busy;
+                            clicked => { root.update-now-clicked(); }
+                        }
+                    }
                 }
             }
 
@@ -342,6 +391,14 @@ export component AppWindow inherits Window {
                         text: "Abre na bandeja, sem janela, e conecta sozinho ao último celular usado.";
                         wrap: word-wrap;
                     }
+                    Switch {
+                        text: "Verificar atualizações";
+                        checked <=> root.adv-check-updates;
+                    }
+                    Caption {
+                        text: "Uma vez por dia, consulta o GitHub para ver se há versão nova.";
+                        wrap: word-wrap;
+                    }
                 }
             }
 
@@ -375,8 +432,36 @@ export component AppWindow inherits Window {
             spacing: 16px;
 
             Title { text: "Sobre"; }
-            Text {
-                text: "mic: cliente de PC para o app WO Mic.\nProjeto pessoal, sem relação com os autores do WO Mic.";
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+                    Text {
+                        text: "mic " + root.app-version;
+                        font-size: 17px;
+                        font-weight: 600;
+                    }
+                    Caption {
+                        text: "Cliente de PC para o app WO Mic.";
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: root.update-busy ? "Verificando..." : "Verificar atualizações";
+                            enabled: !root.update-busy;
+                            clicked => { root.check-updates-clicked(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if root.update-message != "": Caption {
+                        text: root.update-message;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            Caption {
+                text: "Projeto independente, sem relação com os autores do WO Mic.";
                 wrap: word-wrap;
             }
             AboutSlint { }

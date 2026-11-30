@@ -1,6 +1,6 @@
 [package]
 name = "mic"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 description = "Cliente de PC (Windows) para o app WO Mic do celular"
@@ -14,11 +14,16 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 opus = "0.4.0"
 ringbuf = "0.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
 slint = "1.19.1"
 toml = "1.2.3"
+# HTTPS pelo SChannel do Windows, com os certificados do proprio sistema (sem lista embutida).
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls-no-default"] }
 
 [build-dependencies]
 slint-build = "1.19.1"
 
 [target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 winreg = "0.56.0"

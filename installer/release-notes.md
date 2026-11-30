@@ -14,11 +14,15 @@ Versão {{VERSION}} do **mic**: use o celular como microfone no PC com o app **W
 
 ## Novidades
 
-- **Redução de ruído em 3 níveis:** Leve, Médio ou Forte (padrão). Os níveis menores deixam a voz mais natural em ambientes muito barulhentos
-- **Volume da voz mais constante:** o nivelador agora mede o volume como o ouvido percebe (norma ITU-R BS.1770); na nossa gravação de teste, a variação de volume entre as palavras caiu cerca de 30%
-- **Sem estouros:** um limitador segura os picos (risadas, falas mais fortes) antes que distorçam
+- **Atualização pelo próprio app:** quando sair uma versão nova, aparece um aviso com o botão **Atualizar agora**. O mic baixa, confere e instala sozinho, e reabre já atualizado, com as suas configurações. Dá para desligar em **Avançado**
+- **Versão na tela Sobre**, com o botão **Verificar atualizações**
+- O instalador não acumula mais regras repetidas no Firewall do Windows a cada atualização
+
+> Quem tem a 0.3.0 ou anterior precisa instalar esta versão manualmente uma vez. A partir dela, as próximas chegam pelo botão.
 
 ## Recursos
+
+- **Redução de ruído em 3 níveis** (Leve, Médio, Forte) e **volume da voz constante**, medido como o ouvido percebe (ITU-R BS.1770), com limitador contra estouros
 
 - **Procurar:** acha o celular na rede sozinho, sem digitar o IP
 - **Melhorar voz:** reduz o ruído de fundo e deixa o volume da voz constante

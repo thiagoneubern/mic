@@ -8,6 +8,7 @@ pub mod discover;
 pub mod dsp;
 pub mod net;
 pub mod protocol;
+pub mod update;
 
 /// Tempo minimo de audio acumulado antes de comecar a tocar.
 pub const PREFILL_MS: u32 = 60;

@@ -30,6 +30,15 @@ pub struct Config {
     pub enhance_voice: bool,
     #[serde(default)]
     pub noise_reduction: NoiseReduction,
+    #[serde(default = "d_true")]
+    pub check_updates: bool,
+    /// Ultima verificacao automatica de atualizacao (segundos desde 1970).
+    #[serde(default)]
+    pub last_update_check: u64,
+}
+
+fn d_true() -> bool {
+    true
 }
 
 fn d_control_port() -> u16 {
@@ -57,6 +66,8 @@ impl Default for Config {
             monitor: false,
             enhance_voice: false,
             noise_reduction: NoiseReduction::default(),
+            check_updates: true,
+            last_update_check: 0,
         }
     }
 }
@@ -134,6 +145,12 @@ enhance_voice = {enhance_voice}
 
 # Intensidade da reducao de ruido: "leve" (ate 10 dB), "medio" (ate 18 dB) ou "forte" (sem limite).
 noise_reduction = "{noise_reduction}"
+
+# Verificar uma vez por dia se ha versao nova no GitHub.
+check_updates = {check_updates}
+
+# Uso interno: ultima verificacao automatica (segundos desde 1970).
+last_update_check = {last_update_check}
 "#,
             phone_ip = quote(&self.phone_ip),
             control_port = self.control_port,
@@ -148,6 +165,8 @@ noise_reduction = "{noise_reduction}"
                 NoiseReduction::Medio => "medio",
                 NoiseReduction::Forte => "forte",
             },
+            check_updates = self.check_updates,
+            last_update_check = self.last_update_check,
         )
     }
 
@@ -194,6 +213,7 @@ mod tests {
         assert_eq!(cfg.control_port, 8125);
         assert_eq!(cfg.udp_port, 60000);
         assert!(!cfg.monitor);
+        assert!(cfg.check_updates, "verificar atualizacoes vem ligado");
         assert!(cfg.validate().is_err());
     }
 
@@ -201,6 +221,8 @@ mod tests {
     fn minimal_file_uses_defaults() {
         let cfg: Config = toml::from_str(r#"phone_ip = "192.168.0.246""#).unwrap();
         assert_eq!(cfg.output, "CABLE Input");
+        // Arquivos de versoes antigas (sem o campo) passam a verificar atualizacoes.
+        assert!(cfg.check_updates);
         assert_eq!(cfg.validate().unwrap().to_string(), "192.168.0.246");
     }
 
@@ -218,11 +240,15 @@ mod tests {
             monitor: true,
             enhance_voice: true,
             noise_reduction: NoiseReduction::Medio,
+            check_updates: false,
+            last_update_check: 1_800_000_000,
             ..Config::default()
         };
         let back: Config = toml::from_str(&cfg.to_toml()).unwrap();
         assert!(back.enhance_voice);
         assert_eq!(back.noise_reduction, NoiseReduction::Medio);
+        assert!(!back.check_updates);
+        assert_eq!(back.last_update_check, 1_800_000_000);
         assert_eq!(back.phone_ip, "10.0.0.7");
         assert_eq!(back.output, cfg.output);
         assert_eq!(back.gain_db, -4.5);

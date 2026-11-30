@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use ringbuf::traits::Split;
 use slint::{ComponentHandle, Model, Timer, TimerMode, Weak};
 
 use mic::config::Config;
-use mic::{PREFILL_MS, audio, autostart, discover, net};
+use mic::{PREFILL_MS, audio, autostart, discover, net, update};
 
 slint::include_modules!();
 
@@ -80,6 +80,41 @@ fn main() -> Result<()> {
         config,
         session: None,
     }));
+
+    // Atualizacao: a Release encontrada fica aqui ate o usuario clicar em "Atualizar agora".
+    ui.set_app_version(update::CURRENT.into());
+    let pending_update: Arc<Mutex<Option<update::Release>>> = Arc::default();
+    {
+        let app = app.clone();
+        let pending = pending_update.clone();
+        let weak = ui.as_weak();
+        ui.on_check_updates_clicked(move || {
+            if let Some(ui) = weak.upgrade() {
+                start_update_check(&mut app.borrow_mut(), &ui, &pending, true);
+            }
+        });
+    }
+    {
+        let pending = pending_update.clone();
+        let weak = ui.as_weak();
+        ui.on_update_now_clicked(move || {
+            if let Some(ui) = weak.upgrade() {
+                start_update_install(&ui, &pending);
+            }
+        });
+    }
+    {
+        let pending = pending_update.clone();
+        let weak = ui.as_weak();
+        ui.on_update_notes_clicked(move || {
+            let release = pending.lock().ok().and_then(|p| p.clone());
+            if let (Some(release), Some(ui)) = (release, weak.upgrade())
+                && let Err(e) = update::open_page(&release)
+            {
+                ui.set_update_progress(format!("{e:#}").into());
+            }
+        });
+    }
 
     ui.on_sanitize_ip(|typed| sanitize_ip(&typed).into());
     ui.on_is_valid_ip(|ip| is_valid_ip(&ip));
@@ -215,6 +250,7 @@ fn main() -> Result<()> {
             ui.set_adv_udp_port(c.udp_port.into());
             ui.set_adv_max_buffer(c.max_buffer_ms as i32);
             ui.set_adv_autostart(autostart::is_enabled());
+            ui.set_adv_check_updates(c.check_updates);
             let names = audio::output_device_names();
             ui.set_adv_output_index(index_of_output(&names, &c.output));
             ui.set_outputs(model(names));
@@ -230,6 +266,7 @@ fn main() -> Result<()> {
             ui.set_adv_udp_port(d.udp_port.into());
             ui.set_adv_max_buffer(d.max_buffer_ms as i32);
             ui.set_adv_autostart(false);
+            ui.set_adv_check_updates(d.check_updates);
             let names: Vec<String> = ui.get_outputs().iter().map(|s| s.to_string()).collect();
             ui.set_adv_output_index(index_of_output(&names, &d.output));
         });
@@ -244,6 +281,7 @@ fn main() -> Result<()> {
             app.config.control_port = ui.get_adv_control_port().clamp(1, 65535) as u16;
             app.config.udp_port = ui.get_adv_udp_port().clamp(1, 65535) as u16;
             app.config.max_buffer_ms = ui.get_adv_max_buffer().clamp(100, 1000) as u32;
+            app.config.check_updates = ui.get_adv_check_updates();
             if let Some(name) = usize::try_from(ui.get_adv_output_index())
                 .ok()
                 .and_then(|i| ui.get_outputs().row_data(i))
@@ -312,6 +350,15 @@ fn main() -> Result<()> {
         ui.show()?;
     }
     tray.show()?;
+
+    // Verificacao automatica de atualizacao: no maximo uma vez por dia.
+    {
+        let mut app = app.borrow_mut();
+        let due = now_secs().saturating_sub(app.config.last_update_check) >= UPDATE_INTERVAL_SECS;
+        if app.config.check_updates && due {
+            start_update_check(&mut app, &ui, &pending_update, false);
+        }
+    }
     // Continua rodando com a janela escondida enquanto o icone estiver na bandeja; "Sair" encerra.
     slint::run_event_loop()?;
     drop(tray);
@@ -410,6 +457,86 @@ fn worker(s: &net::Settings, output: &str, stop: &AtomicBool, weak: &Weak<AppWin
             }
         });
     })
+}
+
+const UPDATE_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Consulta o GitHub numa thread. `manual` = clique em "Verificar atualizacoes" (mostra o
+/// resultado na tela Sobre mesmo quando nao ha nada novo ou da erro).
+fn start_update_check(app: &mut App, ui: &AppWindow, pending: &Arc<Mutex<Option<update::Release>>>, manual: bool) {
+    app.config.last_update_check = now_secs();
+    app.save();
+    ui.set_update_busy(true);
+    if manual {
+        ui.set_update_message("Verificando...".into());
+    }
+    let weak = ui.as_weak();
+    let pending = pending.clone();
+    thread::spawn(move || {
+        let result = update::check();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_update_busy(false);
+            match result {
+                Ok(Some(release)) => {
+                    let version = release.version.to_string();
+                    ui.set_update_message(format!("Nova versão {version} disponível. Veja o aviso na tela principal.").into());
+                    ui.set_update_version(version.into());
+                    ui.set_update_progress("".into());
+                    if let Ok(mut p) = pending.lock() {
+                        *p = Some(release);
+                    }
+                }
+                Ok(None) if manual => ui.set_update_message(
+                    format!("Você já tem a versão mais recente ({}).", update::CURRENT).into(),
+                ),
+                Err(e) if manual => ui.set_update_message(format!("Não foi possível verificar: {e:#}").into()),
+                // Verificacao automatica: falhas e "nada novo" nao incomodam o usuario.
+                _ => {}
+            }
+        });
+    });
+}
+
+/// Baixa, confere e abre o instalador; se tudo der certo, fecha o app para ele atualizar.
+fn start_update_install(ui: &AppWindow, pending: &Arc<Mutex<Option<update::Release>>>) {
+    let Some(release) = pending.lock().ok().and_then(|p| p.clone()) else { return };
+    ui.set_update_busy(true);
+    ui.set_update_progress("Baixando...".into());
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let mut shown = u64::MAX;
+        let downloaded = update::download(&release, |done, total| {
+            let percent = (done * 100).checked_div(total);
+            if percent.unwrap_or(0) != shown {
+                shown = percent.unwrap_or(0);
+                let text = percent.map_or_else(|| "Baixando...".to_string(), |p| format!("Baixando... {p}%"));
+                let _ = weak.upgrade_in_event_loop(move |ui| ui.set_update_progress(text.into()));
+            }
+        });
+        let outcome = downloaded.and_then(|path| {
+            let _ = weak.upgrade_in_event_loop(|ui| {
+                ui.set_update_progress("Abrindo o instalador (o Windows vai pedir permissão)...".into())
+            });
+            update::launch_installer(&path)
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| match outcome {
+            // O instalador fecha o app de qualquer jeito; saindo antes, a conexao com o celular
+            // e encerrada direito e as preferencias ficam salvas.
+            Ok(()) => {
+                let _ = slint::quit_event_loop();
+            }
+            Err(e) => {
+                ui.set_update_busy(false);
+                ui.set_update_progress(format!("A atualização não foi feita: {e:#}").into());
+            }
+        });
+    });
 }
 
 /// Porta local (so 127.0.0.1) usada para detectar outra copia do micapp.
