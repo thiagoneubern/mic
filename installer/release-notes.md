@@ -9,7 +9,7 @@ Versão {{VERSION}} do **mic**: use o celular como microfone no PC com o app **W
 ## Como usar
 
 1. No celular, abra o **WO Mic**, escolha **Wi-Fi** e toque em **Start**.
-2. Abra o **mic** pelo menu Iniciar, clique em **Procurar** (ou digite o IP que aparece no celular) e depois em **Conectar**.
+2. Abra o **mic - Microfone do celular** pelo menu Iniciar (digite "mic" ou "microfone"), clique em **Procurar** (ou digite o IP que aparece no celular) e depois em **Conectar**.
 3. No Discord, OBS, Meet etc., escolha o microfone **CABLE Output**.
 
 ## Novidades

@@ -14,8 +14,8 @@ O que sera instalado:
 Como usar depois de instalar:
 
   1. No celular, abra o app WO Mic, escolha Wi-Fi e toque em Start.
-  2. Abra o mic pelo menu Iniciar, digite o IP mostrado no celular e
-     clique em Conectar.
+  2. Abra o "mic - Microfone do celular" pelo menu Iniciar (digite "mic"
+     ou "microfone"), clique em Procurar e depois em Conectar.
   3. No Discord, OBS, Meet etc., escolha o microfone "CABLE Output".
 
 O mic e um projeto independente, sem relacao com os autores do WO Mic.

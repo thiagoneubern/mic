@@ -79,7 +79,7 @@ instalador oficial.
 ## Usar
 
 1. No celular, abra o WO Mic, escolha Wi-Fi e toque em **Start**.
-2. Abra o **mic** pelo menu Iniciar, clique em **Procurar** (ou digite o IP mostrado no celular) e
+2. Abra o **mic - Microfone do celular** pelo menu Iniciar (digite "mic" ou "microfone"), clique em **Procurar** (ou digite o IP mostrado no celular) e
    depois em **Conectar**.
 3. No programa que vai usar o microfone, escolha **CABLE Output (VB-Audio Virtual Cable)**.
 

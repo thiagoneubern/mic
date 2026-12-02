@@ -28,6 +28,7 @@ OutputBaseFilename=mic-setup-{#AppVersion}
 LicenseFile={#Dist}\LICENSE.txt
 InfoBeforeFile=antes.txt
 UninstallDisplayIcon={app}\micapp.exe
+SetupIconFile=..\assets\icon\mic.ico
 UninstallDisplayName=mic
 Compression=lzma2
 SolidCompression=yes
@@ -51,8 +52,15 @@ Source: "{#Dist}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion re
 Source: "{#Dist}\vbcable\*"; DestDir: "{tmp}\vbcable"; Flags: ignoreversion recursesubdirs deleteafterinstall; Check: NeedsVBCable
 
 [Icons]
-Name: "{autoprograms}\mic"; Filename: "{app}\micapp.exe"; Comment: "Use o celular como microfone"
-Name: "{autodesktop}\mic"; Filename: "{app}\micapp.exe"; Tasks: desktopicon
+; Nome descritivo: so "mic" perdia na busca do menu Iniciar para "Microsoft ...", e assim
+; digitar "microfone" tambem encontra.
+Name: "{autoprograms}\mic - Microfone do celular"; Filename: "{app}\micapp.exe"; Comment: "Use o celular como microfone"
+Name: "{autodesktop}\mic - Microfone do celular"; Filename: "{app}\micapp.exe"; Tasks: desktopicon
+
+[InstallDelete]
+; Atalhos com o nome antigo (versoes ate 0.4.0).
+Type: files; Name: "{autoprograms}\mic.lnk"
+Type: files; Name: "{autodesktop}\mic.lnk"
 
 [Registry]
 ; "Iniciar com o Windows" e ligado pelo proprio app (HKCU\...\Run, valor "mic").
