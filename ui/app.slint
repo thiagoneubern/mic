@@ -27,61 +27,63 @@ component FieldLabel inherits Text {
 export component AppWindow inherits Window {
     title: "mic";
     icon: @image-url("../assets/icon/mic-256.png");
-    // Tamanho fixo: largura constante e altura igual a da tela atual (nao da pra esticar).
+    // Fixed size: constant width, and the height the current page needs (it cannot be stretched).
     width: 380px;
     height: content.preferred-height;
     background: Palette.background;
 
-    // 0 = principal, 1 = avancado, 2 = sobre
+    // 0 = main, 1 = advanced, 2 = about
     in-out property <int> page: 0;
 
     in-out property <ConnState> state: ConnState.disconnected;
-    // Verdadeiro enquanto o cliente esta ativo (inclusive tentando reconectar).
+    // True while the client is active (including while trying to reconnect).
     in property <bool> running: false;
-    // Verdadeiro enquanto procura o celular na rede.
+    // True while searching for the phone on the network.
     in property <bool> searching: false;
     in-out property <string> phone-ip;
     in-out property <float> gain-db: 0;
     in-out property <bool> monitor: false;
     in-out property <bool> enhance: false;
-    // Atualizacao.
+    // Updates.
     in property <string> app-version;
-    // Verificando ou baixando uma atualizacao.
+    // Checking for or downloading an update.
     in property <bool> update-busy: false;
-    // Resultado da verificacao manual (tela Sobre).
+    // Result of the manual check (About page).
     in property <string> update-message;
-    // Versao nova disponivel ("" = nenhuma); mostra o aviso na tela principal.
+    // New version available ("" = none); shows the notice on the main page.
     in property <string> update-version;
-    // Andamento do download ou erro, mostrado no aviso.
+    // Download progress or error, shown in the notice.
     in property <string> update-progress;
     in-out property <bool> adv-check-updates: true;
     callback check-updates-clicked();
     callback update-now-clicked();
     callback update-notes-clicked();
 
-    // Intensidade da reducao de ruido: 0 = leve, 1 = medio, 2 = forte.
+    // Noise reduction strength: 0 = light, 1 = medium, 2 = strong.
     in-out property <int> noise-index: 2;
-    // Nivel do microfone, de 0 a 1.
+    // Microphone level, from 0 to 1.
     in property <float> level: 0;
-    // Linha de detalhe abaixo do status (ex.: motivo do erro).
+    // Detail line below the status (e.g. the reason for an error).
     in property <string> detail;
 
-    // Campos da tela Avancado (preenchidos pelo Rust ao abrir).
+    // Fields of the Advanced page (filled in by Rust when it opens).
     in-out property <int> adv-control-port: 8125;
     in-out property <int> adv-udp-port: 60000;
     in-out property <int> adv-max-buffer: 200;
     in-out property <bool> adv-autostart: false;
     in property <[string]> outputs;
     in-out property <int> adv-output-index: 0;
+    // Language: 0 = automatic (follows Windows), 1 = English, 2 = Portuguese.
+    in-out property <int> adv-language-index: 0;
 
-    // Implementados em Rust: limpa o que foi digitado e valida o IP.
+    // Implemented in Rust: cleans up what was typed and validates the IP address.
     pure callback sanitize-ip(string) -> string;
     pure callback is-valid-ip(string) -> bool;
 
     callback connect-clicked();
     callback disconnect-clicked();
     callback search-clicked();
-    // A busca achou o celular na porta padrao: o Rust salva a nova porta de controle.
+    // The search found the phone on the default port: Rust saves the new control port.
     callback control-port-found(int);
     callback advanced-clicked();
     callback advanced-save();
@@ -98,13 +100,13 @@ export component AppWindow inherits Window {
         : root.state == ConnState.connecting ? #e6a817
         : root.state == ConnState.error ? #d93a3a
         : #8a8a8a;
-    property <string> state-text: root.state == ConnState.connected ? "Conectado"
-        : root.state == ConnState.connecting ? "Conectando..."
-        : root.state == ConnState.error ? "Sem conexão"
-        : "Desconectado";
+    property <string> state-text: root.state == ConnState.connected ? @tr("Connected")
+        : root.state == ConnState.connecting ? @tr("Connecting...")
+        : root.state == ConnState.error ? @tr("No connection")
+        : @tr("Disconnected");
 
-    // Layout raiz: faz a janela abrir no tamanho que a tela atual precisa
-    // (um `if` solto direto na Window nao informa seu tamanho a ela).
+    // Root layout: makes the window open at the size the current page needs
+    // (a bare `if` directly in the Window does not report its size to it).
     content := VerticalLayout {
         alignment: start;
 
@@ -117,12 +119,12 @@ export component AppWindow inherits Window {
                 Title { text: "mic"; }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
-                    text: "Avançado";
+                    text: @tr("Advanced");
                     clicked => { root.advanced-clicked(); }
                 }
             }
 
-            // Aviso de atualizacao
+            // Update notice
             if root.update-version != "": Rectangle {
                 background: Palette.accent-background.with-alpha(0.12);
                 border-radius: 8px;
@@ -132,7 +134,7 @@ export component AppWindow inherits Window {
                     padding: 12px;
                     spacing: 8px;
                     Text {
-                        text: "Nova versão " + root.update-version + " disponível";
+                        text: @tr("New version {} available", root.update-version);
                         font-weight: 600;
                     }
                     if root.update-progress != "": Caption {
@@ -142,12 +144,12 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: "Novidades";
+                            text: @tr("What's new");
                             clicked => { root.update-notes-clicked(); }
                         }
                         Rectangle { horizontal-stretch: 1; }
                         Button {
-                            text: "Atualizar agora";
+                            text: @tr("Update now");
                             primary: true;
                             enabled: !root.update-busy;
                             clicked => { root.update-now-clicked(); }
@@ -179,7 +181,7 @@ export component AppWindow inherits Window {
                             font-size: 17px;
                             font-weight: 600;
                         }
-                        // `if` (e nao `visible`) para a linha nao ocupar espaco quando vazia.
+                        // `if` (not `visible`) so the line takes no space when empty.
                         if root.detail != "": Caption {
                             text: root.detail;
                             wrap: word-wrap;
@@ -188,16 +190,16 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Conexao
+            // Connection
             VerticalLayout {
                 spacing: 6px;
-                Caption { text: "IP do celular (aparece no app WO Mic)"; }
+                Caption { text: @tr("Phone IP address (shown in the WO Mic app)"); }
                 HorizontalLayout {
                     spacing: 8px;
                     LineEdit {
                         horizontal-stretch: 1;
                         text <=> root.phone-ip;
-                        placeholder-text: "ex.: 192.168.0.246";
+                        placeholder-text: @tr("e.g. 192.168.0.246");
                         enabled: !root.busy && !root.searching;
                         edited(typed) => {
                             let clean = root.sanitize-ip(typed);
@@ -206,19 +208,19 @@ export component AppWindow inherits Window {
                         accepted => { if root.ip-ok { root.connect-clicked(); } }
                     }
                     Button {
-                        text: root.searching ? "Procurando..." : "Procurar";
+                        text: root.searching ? @tr("Searching...") : @tr("Search");
                         enabled: !root.busy && !root.searching;
                         clicked => { root.search-clicked(); }
                     }
                 }
                 if !root.ip-ok && root.phone-ip != "": Text {
-                    text: "IP inválido. Use o formato 192.168.0.246";
+                    text: @tr("Invalid IP address. Use the format 192.168.0.246");
                     font-size: 12px;
                     color: #d93a3a;
                 }
             }
             Button {
-                text: root.busy ? "Desconectar" : "Conectar";
+                text: root.busy ? @tr("Disconnect") : @tr("Connect");
                 primary: !root.busy;
                 enabled: root.busy || root.ip-ok;
                 clicked => {
@@ -226,14 +228,14 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Microfone
+            // Microphone
             Card {
                 VerticalLayout {
                     padding: 16px;
                     spacing: 12px;
-                    Text { text: "Microfone"; font-weight: 600; }
+                    Text { text: @tr("Microphone"); font-weight: 600; }
 
-                    // Medidor de nivel
+                    // Level meter
                     Rectangle {
                         height: 8px;
                         border-radius: 4px;
@@ -250,7 +252,7 @@ export component AppWindow inherits Window {
 
                     HorizontalLayout {
                         spacing: 12px;
-                        Text { text: "Volume"; vertical-alignment: center; }
+                        Text { text: @tr("Volume"); vertical-alignment: center; }
                         Slider {
                             minimum: -12;
                             maximum: 12;
@@ -267,7 +269,7 @@ export component AppWindow inherits Window {
                     }
 
                     Switch {
-                        text: "Ouvir no alto-falante";
+                        text: @tr("Hear on speakers");
                         checked <=> root.monitor;
                         toggled => { root.monitor-toggled(self.checked); }
                     }
@@ -275,22 +277,22 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         spacing: 2px;
                         Switch {
-                            text: "Melhorar voz";
+                            text: @tr("Enhance voice");
                             checked <=> root.enhance;
                             toggled => { root.enhance-toggled(self.checked); }
                         }
                         Caption {
-                            text: "Reduz o ruído de fundo e deixa o volume da voz constante.";
+                            text: @tr("Reduces background noise and keeps the voice volume steady.");
                             wrap: word-wrap;
                         }
                     }
 
                     if root.enhance: HorizontalLayout {
                         spacing: 12px;
-                        Text { text: "Redução de ruído"; vertical-alignment: center; }
+                        Text { text: @tr("Noise reduction"); vertical-alignment: center; }
                         ComboBox {
                             horizontal-stretch: 1;
-                            model: ["Leve", "Médio", "Forte"];
+                            model: [@tr("Light"), @tr("Medium"), @tr("Strong")];
                             current-index <=> root.noise-index;
                             selected => { root.noise-changed(self.current-index); }
                         }
@@ -299,7 +301,7 @@ export component AppWindow inherits Window {
             }
 
             Caption {
-                text: "Nos outros programas, escolha o microfone \"CABLE Output\".";
+                text: @tr("In other programs, choose the \"CABLE Output\" microphone.");
                 wrap: word-wrap;
             }
         }
@@ -310,10 +312,10 @@ export component AppWindow inherits Window {
             spacing: 16px;
 
             HorizontalLayout {
-                Title { text: "Avançado"; }
+                Title { text: @tr("Advanced"); }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
-                    text: "Sobre";
+                    text: @tr("About");
                     clicked => { root.page = 2; }
                 }
             }
@@ -322,11 +324,11 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding: 16px;
                     spacing: 10px;
-                    Text { text: "Conexão"; font-weight: 600; }
+                    Text { text: @tr("Connection"); font-weight: 600; }
                     GridLayout {
                         spacing: 10px;
                         Row {
-                            FieldLabel { text: "Porta de controle"; }
+                            FieldLabel { text: @tr("Control port"); }
                             SpinBox {
                                 minimum: 1;
                                 maximum: 65535;
@@ -334,7 +336,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         Row {
-                            FieldLabel { text: "Porta de áudio"; }
+                            FieldLabel { text: @tr("Audio port"); }
                             SpinBox {
                                 minimum: 1;
                                 maximum: 65535;
@@ -343,7 +345,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Caption {
-                        text: "A porta de controle precisa ser a mesma configurada no app do celular.";
+                        text: @tr("The control port must match the one set in the phone app.");
                         wrap: word-wrap;
                     }
                 }
@@ -353,10 +355,10 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding: 16px;
                     spacing: 10px;
-                    Text { text: "Áudio"; font-weight: 600; }
+                    Text { text: @tr("Audio"); font-weight: 600; }
                     VerticalLayout {
                         spacing: 6px;
-                        Caption { text: "Saída (microfone virtual)"; }
+                        Caption { text: @tr("Output (virtual microphone)"); }
                         ComboBox {
                             model: root.outputs;
                             current-index <=> root.adv-output-index;
@@ -364,7 +366,7 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 10px;
-                        FieldLabel { text: "Latência máxima (ms)"; }
+                        FieldLabel { text: @tr("Maximum latency (ms)"); }
                         SpinBox {
                             minimum: 100;
                             maximum: 1000;
@@ -373,7 +375,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Caption {
-                        text: "Valores maiores evitam cortes em Wi-Fi instável, mas aumentam o atraso.";
+                        text: @tr("Higher values avoid dropouts on unstable Wi-Fi, but add delay.");
                         wrap: word-wrap;
                     }
                 }
@@ -383,44 +385,54 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding: 16px;
                     spacing: 10px;
-                    Text { text: "Inicialização"; font-weight: 600; }
+                    Text { text: @tr("General"); font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        FieldLabel { text: @tr("Language"); }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            // Language names stay in their own language.
+                            model: [@tr("Automatic (Windows)"), "English", "Português"];
+                            current-index <=> root.adv-language-index;
+                        }
+                    }
                     Switch {
-                        text: "Iniciar com o Windows";
+                        text: @tr("Start with Windows");
                         checked <=> root.adv-autostart;
                     }
                     Caption {
-                        text: "Abre na bandeja, sem janela, e conecta sozinho ao último celular usado.";
+                        text: @tr("Opens in the tray, without a window, and connects to the last phone by itself.");
                         wrap: word-wrap;
                     }
                     Switch {
-                        text: "Verificar atualizações";
+                        text: @tr("Check for updates");
                         checked <=> root.adv-check-updates;
                     }
                     Caption {
-                        text: "Uma vez por dia, consulta o GitHub para ver se há versão nova.";
+                        text: @tr("Once a day, checks GitHub for a new version.");
                         wrap: word-wrap;
                     }
                 }
             }
 
             if root.running: Caption {
-                text: "As mudanças valem na próxima conexão.";
+                text: @tr("Changes take effect on the next connection.");
                 wrap: word-wrap;
             }
 
             HorizontalLayout {
                 spacing: 8px;
                 Button {
-                    text: "Restaurar padrão";
+                    text: @tr("Restore defaults");
                     clicked => { root.advanced-defaults(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
-                    text: "Cancelar";
+                    text: @tr("Cancel");
                     clicked => { root.page = 0; }
                 }
                 Button {
-                    text: "Salvar";
+                    text: @tr("Save");
                     primary: true;
                     clicked => { root.advanced-save(); }
                 }
@@ -432,7 +444,7 @@ export component AppWindow inherits Window {
             padding: 20px;
             spacing: 16px;
 
-            Title { text: "Sobre"; }
+            Title { text: @tr("About"); }
             Card {
                 VerticalLayout {
                     padding: 16px;
@@ -443,13 +455,13 @@ export component AppWindow inherits Window {
                         font-weight: 600;
                     }
                     Caption {
-                        text: "Cliente de PC para o app WO Mic.";
+                        text: @tr("PC client for the WO Mic app.");
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: root.update-busy ? "Verificando..." : "Verificar atualizações";
+                            text: root.update-busy ? @tr("Checking...") : @tr("Check for updates");
                             enabled: !root.update-busy;
                             clicked => { root.check-updates-clicked(); }
                         }
@@ -462,14 +474,14 @@ export component AppWindow inherits Window {
                 }
             }
             Caption {
-                text: "Projeto independente, sem relação com os autores do WO Mic.";
+                text: @tr("Independent project, not affiliated with the authors of WO Mic.");
                 wrap: word-wrap;
             }
             AboutSlint { }
             HorizontalLayout {
                 Rectangle { horizontal-stretch: 1; }
                 Button {
-                    text: "Voltar";
+                    text: @tr("Back");
                     clicked => { root.page = 1; }
                 }
             }
@@ -477,8 +489,8 @@ export component AppWindow inherits Window {
     }
 }
 
-// Icone na bandeja (perto do relogio). Clique esquerdo abre a janela; direito mostra o menu.
-// Fica por ultimo no arquivo: o Slint gera as janelas exportadas e tambem o ultimo componente.
+// Tray icon (near the clock). Left click opens the window; right click shows the menu.
+// It stays last in the file: Slint generates the exported windows and also the last component.
 export component AppTray inherits SystemTrayIcon {
     in property <image> status-icon;
     in property <string> status-text;
@@ -492,12 +504,12 @@ export component AppTray inherits SystemTrayIcon {
 
     Menu {
         MenuItem {
-            title: "Abrir";
+            title: @tr("Open");
             activated => { root.open(); }
         }
         MenuSeparator { }
         MenuItem {
-            title: "Sair";
+            title: @tr("Quit");
             activated => { root.quit(); }
         }
     }

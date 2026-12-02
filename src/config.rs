@@ -1,4 +1,4 @@
-//! Configuracao em `mic.toml`, na mesma pasta do executavel.
+//! Settings in `mic.toml` (`%APPDATA%\mic\mic.toml`).
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::PREFILL_MS;
 use crate::dsp::NoiseReduction;
+use crate::i18n::{LanguageSetting, pick, t};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,9 +33,12 @@ pub struct Config {
     pub noise_reduction: NoiseReduction,
     #[serde(default = "d_true")]
     pub check_updates: bool,
-    /// Ultima verificacao automatica de atualizacao (segundos desde 1970).
+    /// Last automatic update check (seconds since 1970).
     #[serde(default)]
     pub last_update_check: u64,
+    /// Interface language.
+    #[serde(default)]
+    pub language: LanguageSetting,
 }
 
 fn d_true() -> bool {
@@ -68,20 +72,21 @@ impl Default for Config {
             noise_reduction: NoiseReduction::default(),
             check_updates: true,
             last_update_check: 0,
+            language: LanguageSetting::default(),
         }
     }
 }
 
 impl Config {
-    /// `%APPDATA%\mic\mic.toml` (pasta padrao do Windows para configuracoes do usuario).
+    /// `%APPDATA%\mic\mic.toml` (the standard Windows folder for per-user settings).
     ///
-    /// Assim a configuracao sobrevive a `cargo clean` e a reinstalacoes. Na primeira vez, copia o
-    /// `mic.toml` antigo que ficava ao lado do executavel, se existir.
+    /// This way the settings survive `cargo clean` and reinstalls. The first time, it copies the
+    /// old `mic.toml` that used to sit next to the executable, if there is one.
     pub fn default_path() -> Result<PathBuf> {
-        let appdata = std::env::var_os("APPDATA").context("variavel APPDATA nao definida")?;
+        let appdata = std::env::var_os("APPDATA").context("APPDATA is not set")?;
         let dir = PathBuf::from(appdata).join("mic");
         std::fs::create_dir_all(&dir)
-            .with_context(|| format!("falha ao criar {}", dir.display()))?;
+            .with_context(|| format!("could not create {}", dir.display()))?;
         let path = dir.join("mic.toml");
 
         if !path.exists()
@@ -95,48 +100,62 @@ impl Config {
         Ok(path)
     }
 
-    /// Le o arquivo; se ele nao existir, cria um modelo comentado.
-    /// Nao valida: use [`Config::validate`] depois de aplicar sobrescritas da linha de comando.
+    /// Reads the file; if it does not exist, creates a commented template.
+    /// Does not validate: call [`Config::validate`] after applying command-line overrides.
     pub fn load_or_create(path: &Path) -> Result<Self> {
         if !path.exists() {
             Config::default().save(path)?;
         }
         let text = std::fs::read_to_string(path)
-            .with_context(|| format!("falha ao ler {}", path.display()))?;
-        // Editores do Windows as vezes gravam um BOM no inicio.
+            .with_context(|| format!("could not read {}", path.display()))?;
+        // Windows editors sometimes write a BOM at the start.
         let text = text.trim_start_matches('\u{feff}');
-        toml::from_str(text).with_context(|| format!("erro em {}", path.display()))
+        toml::from_str(text).with_context(|| format!("error in {}", path.display()))
     }
 
-    /// Como [`Config::load_or_create`], mas nunca falha: se o arquivo tiver erro, ele e guardado
-    /// como `mic.toml.erro` (para nao se perder no proximo salvamento) e volta o padrao.
-    /// Devolve tambem um aviso para mostrar ao usuario, quando algo foi corrigido.
+    /// Like [`Config::load_or_create`], but never fails: if the file has an error, it is kept as
+    /// `mic.toml.erro` (so it is not lost on the next save) and the defaults come back.
+    /// Also returns a warning to show the user when something was fixed.
     pub fn load_or_recover(path: &Path) -> (Self, Option<String>) {
         match Self::load_or_create(path) {
             Ok(cfg) => {
                 let fixed = cfg.clone().sanitized();
                 let warning = (fixed != cfg).then(|| {
-                    "Alguns valores do mic.toml estavam fora da faixa válida e foram ajustados.".to_string()
+                    t(
+                        "Some values in mic.toml were out of range and have been adjusted.",
+                        "Alguns valores do mic.toml estavam fora da faixa válida e foram ajustados.",
+                    )
+                    .to_string()
                 });
                 (fixed, warning)
             }
             Err(e) => {
+                // The backup keeps its old name so earlier versions and the docs still match.
                 let backup = path.with_extension("toml.erro");
                 let kept = std::fs::copy(path, &backup).is_ok();
                 let warning = if kept {
-                    format!(
-                        "O mic.toml tinha um erro e foi guardado como {}. As configurações voltaram ao padrão. ({e:#})",
-                        backup.display()
+                    pick(
+                        format!(
+                            "mic.toml had an error and was saved as {}. Settings are back to the defaults. ({e:#})",
+                            backup.display()
+                        ),
+                        format!(
+                            "O mic.toml tinha um erro e foi guardado como {}. As configurações voltaram ao padrão. ({e:#})",
+                            backup.display()
+                        ),
                     )
                 } else {
-                    format!("Não foi possível ler o mic.toml; as configurações voltaram ao padrão. ({e:#})")
+                    pick(
+                        format!("Could not read mic.toml; settings are back to the defaults. ({e:#})"),
+                        format!("Não foi possível ler o mic.toml; as configurações voltaram ao padrão. ({e:#})"),
+                    )
                 };
                 (Config::default(), Some(warning))
             }
         }
     }
 
-    /// Leva valores editados a mao para a faixa que o app aceita.
+    /// Brings hand-edited values into the range the app accepts.
     pub fn sanitized(mut self) -> Self {
         let d = Config::default();
         if self.control_port == 0 {
@@ -153,49 +172,52 @@ impl Config {
         self
     }
 
-    /// Grava o arquivo com comentarios explicando cada opcao.
+    /// Writes the file with comments explaining each option.
     pub fn save(&self, path: &Path) -> Result<()> {
         std::fs::write(path, self.to_toml())
-            .with_context(|| format!("falha ao gravar {}", path.display()))
+            .with_context(|| format!("could not write {}", path.display()))
     }
 
     fn to_toml(&self) -> String {
         format!(
-            r#"# Configuracao do mic (cliente do WO Mic). Fica em %APPDATA%\mic\mic.toml.
-# A janela do micapp atualiza este arquivo sozinha. Se editar a mao, reabra o programa.
+            r#"# Settings for mic (WO Mic client). Stored in %APPDATA%\mic\mic.toml.
+# The micapp window updates this file by itself. If you edit it by hand, reopen the program.
 
-# IP que o app WO Mic mostra no celular ao tocar em Start (ex.: "192.168.0.246").
+# IP address the WO Mic app shows on the phone after tapping Start (e.g. "192.168.0.246").
 phone_ip = {phone_ip}
 
-# Porta de controle configurada no app ("control port").
+# Control port set in the app ("control port").
 control_port = {control_port}
 
-# Porta UDP do PC onde o audio chega.
+# UDP port on the PC where the audio arrives.
 udp_port = {udp_port}
 
-# Dispositivo de saida (basta um trecho do nome). Use "mic list" para ver os nomes.
+# Output device (part of the name is enough). Run "mic list" to see the names.
 output = {output}
 
-# Latencia maxima em ms. Acima disso o audio atrasado e descartado.
+# Maximum latency in ms. Audio that arrives later than this is dropped.
 max_buffer_ms = {max_buffer_ms}
 
-# Ganho do microfone em dB (0 = original, 6 = dobro da amplitude, -6 = metade).
+# Microphone gain in dB (0 = original, 6 = double the amplitude, -6 = half).
 gain_db = {gain_db:?}
 
-# Tambem tocar o audio nos alto-falantes (para se ouvir).
+# Also play the audio on the speakers (to hear yourself).
 monitor = {monitor}
 
-# Melhorar voz: corta graves (80 Hz), reduz ruido de fundo e nivela o volume.
+# Enhance voice: cuts low rumble (80 Hz), reduces background noise and levels the volume.
 enhance_voice = {enhance_voice}
 
-# Intensidade da reducao de ruido: "leve" (ate 10 dB), "medio" (ate 18 dB) ou "forte" (sem limite).
+# Noise reduction strength: "light" (up to 10 dB), "medium" (up to 18 dB) or "strong" (no limit).
 noise_reduction = "{noise_reduction}"
 
-# Verificar uma vez por dia se ha versao nova no GitHub.
+# Check GitHub once a day for a new version.
 check_updates = {check_updates}
 
-# Uso interno: ultima verificacao automatica (segundos desde 1970).
+# Internal: last automatic check (seconds since 1970).
 last_update_check = {last_update_check}
+
+# Interface language: "auto" (follows Windows), "en" (English) or "pt" (Português).
+language = "{language}"
 "#,
             phone_ip = quote(&self.phone_ip),
             control_port = self.control_port,
@@ -205,36 +227,34 @@ last_update_check = {last_update_check}
             gain_db = self.gain_db,
             monitor = self.monitor,
             enhance_voice = self.enhance_voice,
-            noise_reduction = match self.noise_reduction {
-                NoiseReduction::Leve => "leve",
-                NoiseReduction::Medio => "medio",
-                NoiseReduction::Forte => "forte",
-            },
+            noise_reduction = self.noise_reduction.name(),
             check_updates = self.check_updates,
             last_update_check = self.last_update_check,
+            language = self.language.name(),
         )
     }
 
+    /// Checks what the command line needs (the window has its own checks).
     pub fn validate(&self) -> Result<IpAddr> {
         if self.phone_ip.trim().is_empty() {
-            bail!("preencha phone_ip no mic.toml com o IP que o WO Mic mostra no celular");
+            bail!("set phone_ip in mic.toml to the IP address the WO Mic app shows on the phone");
         }
         let ip = self
             .phone_ip
             .trim()
             .parse()
-            .with_context(|| format!("phone_ip invalido: \"{}\"", self.phone_ip))?;
+            .with_context(|| format!("invalid phone_ip: \"{}\"", self.phone_ip))?;
         if self.max_buffer_ms < PREFILL_MS + 40 {
-            bail!("max_buffer_ms precisa ser pelo menos {}", PREFILL_MS + 40);
+            bail!("max_buffer_ms must be at least {}", PREFILL_MS + 40);
         }
         if !(-30.0..=30.0).contains(&self.gain_db) {
-            bail!("gain_db precisa estar entre -30 e 30");
+            bail!("gain_db must be between -30 and 30");
         }
         Ok(ip)
     }
 }
 
-/// String TOML basica entre aspas.
+/// Basic quoted TOML string.
 fn quote(s: &str) -> String {
     let escaped: String = s
         .chars()
@@ -258,7 +278,8 @@ mod tests {
         assert_eq!(cfg.control_port, 8125);
         assert_eq!(cfg.udp_port, 60000);
         assert!(!cfg.monitor);
-        assert!(cfg.check_updates, "verificar atualizacoes vem ligado");
+        assert!(cfg.check_updates, "update checks are on by default");
+        assert_eq!(cfg.language, LanguageSetting::Auto);
         assert!(cfg.validate().is_err());
     }
 
@@ -266,9 +287,19 @@ mod tests {
     fn minimal_file_uses_defaults() {
         let cfg: Config = toml::from_str(r#"phone_ip = "192.168.0.246""#).unwrap();
         assert_eq!(cfg.output, "CABLE Input");
-        // Arquivos de versoes antigas (sem o campo) passam a verificar atualizacoes.
+        // Files from older versions (without the field) start checking for updates.
         assert!(cfg.check_updates);
         assert_eq!(cfg.validate().unwrap().to_string(), "192.168.0.246");
+    }
+
+    #[test]
+    fn old_portuguese_noise_names_still_load() {
+        for (name, level) in
+            [("leve", NoiseReduction::Light), ("medio", NoiseReduction::Medium), ("forte", NoiseReduction::Strong)]
+        {
+            let cfg: Config = toml::from_str(&format!("noise_reduction = \"{name}\"")).unwrap();
+            assert_eq!(cfg.noise_reduction, level);
+        }
     }
 
     #[test]
@@ -280,24 +311,18 @@ mod tests {
     fn save_roundtrip() {
         let cfg = Config {
             phone_ip: "10.0.0.7".into(),
-            output: "Saida \"estranha\" \\ x".into(),
+            output: "Odd \"output\" \\ x".into(),
             gain_db: -4.5,
             monitor: true,
             enhance_voice: true,
-            noise_reduction: NoiseReduction::Medio,
+            noise_reduction: NoiseReduction::Medium,
             check_updates: false,
             last_update_check: 1_800_000_000,
+            language: LanguageSetting::Pt,
             ..Config::default()
         };
         let back: Config = toml::from_str(&cfg.to_toml()).unwrap();
-        assert!(back.enhance_voice);
-        assert_eq!(back.noise_reduction, NoiseReduction::Medio);
-        assert!(!back.check_updates);
-        assert_eq!(back.last_update_check, 1_800_000_000);
-        assert_eq!(back.phone_ip, "10.0.0.7");
-        assert_eq!(back.output, cfg.output);
-        assert_eq!(back.gain_db, -4.5);
-        assert!(back.monitor);
+        assert_eq!(back, cfg);
     }
 
     fn temp_file(name: &str, contents: &str) -> PathBuf {
@@ -310,18 +335,18 @@ mod tests {
 
     #[test]
     fn broken_file_is_kept_and_defaults_are_used() {
-        let path = temp_file("quebrado", "phone_ip = \"192.168.0.246\"\nvolume = 3\n"); // campo inexistente
+        let path = temp_file("broken", "phone_ip = \"192.168.0.246\"\nvolume = 3\n"); // unknown field
         let (cfg, warning) = Config::load_or_recover(&path);
         assert_eq!(cfg, Config::default());
         assert!(warning.unwrap().contains("mic.toml.erro"));
         let backup = path.with_extension("toml.erro");
-        assert!(std::fs::read_to_string(&backup).unwrap().contains("192.168.0.246"), "copia guardada");
+        assert!(std::fs::read_to_string(&backup).unwrap().contains("192.168.0.246"), "backup kept");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn out_of_range_values_are_fixed_with_a_warning() {
-        let path = temp_file("faixa", "phone_ip = \"192.168.0.246\"\nmax_buffer_ms = 5\ngain_db = 80.0\n");
+        let path = temp_file("range", "phone_ip = \"192.168.0.246\"\nmax_buffer_ms = 5\ngain_db = 80.0\n");
         let (cfg, warning) = Config::load_or_recover(&path);
         assert_eq!(cfg.max_buffer_ms, PREFILL_MS + 40);
         assert_eq!(cfg.gain_db, 30.0);

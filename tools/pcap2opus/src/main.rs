@@ -1,22 +1,22 @@
-//! Extrai os pacotes de audio do WO Mic de uma captura e gera um arquivo .opus (Ogg Opus).
+//! Extracts the WO Mic audio packets from a capture and writes an .opus (Ogg Opus) file.
 //!
-//! Uso:
-//!   tshark -r captura.pcapng -Y udp -T fields -e data.data > pacotes.txt
-//!   pcap2opus pacotes.txt saida.opus
+//! Usage:
+//!   tshark -r capture.pcapng -Y udp -T fields -e data.data > packets.txt
+//!   pcap2opus packets.txt output.opus
 //!
-//! Formato observado de cada datagrama UDP (hipotese em teste):
-//!   [0]      0x04        tipo
+//! Observed format of each UDP datagram (see docs/womic-protocol.md):
+//!   [0]      0x04        type
 //!   [1]      0x00
-//!   [2..4]   u16 BE      tamanho do resto
-//!   [4..6]   u16 BE      sequencia
+//!   [2..4]   u16 BE      length of the rest
+//!   [4..6]   u16 BE      sequence
 //!   [6..10]  u32 BE      timestamp (ms)
-//!   [10]     0x05        desconhecido
-//!   [11..]   pacote Opus (TOC 0xF8 = CELT fullband, 20 ms, mono)
+//!   [10]     0x05        unknown
+//!   [11..]   Opus packet (TOC 0xF8 = CELT fullband, 20 ms, mono)
 
 use std::collections::BTreeMap;
 use std::{env, fs};
 
-const SAMPLES_PER_PACKET: u64 = 960; // 20 ms a 48 kHz
+const SAMPLES_PER_PACKET: u64 = 960; // 20 ms at 48 kHz
 
 fn ogg_crc(data: &[u8]) -> u32 {
     let mut crc: u32 = 0;
@@ -35,12 +35,12 @@ fn ogg_page(packet: &[u8], granule: u64, serial: u32, seq: u32, flags: u8) -> Ve
 
     let mut page = Vec::with_capacity(27 + lacing.len() + packet.len());
     page.extend_from_slice(b"OggS");
-    page.push(0); // versao
+    page.push(0); // version
     page.push(flags);
     page.extend_from_slice(&granule.to_le_bytes());
     page.extend_from_slice(&serial.to_le_bytes());
     page.extend_from_slice(&seq.to_le_bytes());
-    page.extend_from_slice(&0u32.to_le_bytes()); // CRC, preenchido abaixo
+    page.extend_from_slice(&0u32.to_le_bytes()); // CRC, filled in below
     page.push(lacing.len() as u8);
     page.extend_from_slice(&lacing);
     page.extend_from_slice(packet);
@@ -60,11 +60,11 @@ fn hex_to_bytes(s: &str) -> Option<Vec<u8>> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 {
-        eprintln!("uso: pcap2opus <pacotes.txt> <saida.opus>");
+        eprintln!("usage: pcap2opus <packets.txt> <output.opus>");
         std::process::exit(2);
     }
 
-    let text = fs::read_to_string(&args[1]).expect("falha ao ler entrada");
+    let text = fs::read_to_string(&args[1]).expect("could not read the input");
     let mut packets: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let Some(raw) = hex_to_bytes(line) else { continue };
@@ -75,17 +75,17 @@ fn main() {
         packets.insert(seq, raw[11..].to_vec());
     }
     if packets.is_empty() {
-        eprintln!("nenhum pacote de audio encontrado");
+        eprintln!("no audio packets found");
         std::process::exit(1);
     }
 
     let serial = 0x574F_4D49;
     let mut head = b"OpusHead".to_vec();
-    head.push(1); // versao
-    head.push(1); // canais
+    head.push(1); // version
+    head.push(1); // channels
     head.extend_from_slice(&312u16.to_le_bytes()); // pre-skip
     head.extend_from_slice(&48_000u32.to_le_bytes());
-    head.extend_from_slice(&0i16.to_le_bytes()); // ganho
+    head.extend_from_slice(&0i16.to_le_bytes()); // gain
     head.push(0); // mapping family
 
     let vendor = b"pcap2opus";
@@ -104,7 +104,7 @@ fn main() {
         let flags = if i == total - 1 { 0x04 } else { 0 };
         out.extend(ogg_page(payload, granule, serial, i as u32 + 2, flags));
     }
-    fs::write(&args[2], out).expect("falha ao gravar saida");
+    fs::write(&args[2], out).expect("could not write the output");
 
     let first = packets.keys().next().unwrap();
     let last = packets.keys().last().unwrap();
@@ -112,7 +112,7 @@ fn main() {
     tocs.sort_unstable();
     tocs.dedup();
     println!(
-        "{total} pacotes, seq {first}..{last}, TOCs={tocs:02x?}, duracao={:.2}s -> {}",
+        "{total} packets, seq {first}..{last}, TOCs={tocs:02x?}, duration={:.2}s -> {}",
         granule as f64 / 48_000.0,
         args[2]
     );

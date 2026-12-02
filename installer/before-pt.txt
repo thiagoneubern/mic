@@ -18,4 +18,7 @@ Como usar depois de instalar:
      ou "microfone"), clique em Procurar e depois em Conectar.
   3. No Discord, OBS, Meet etc., escolha o microfone "CABLE Output".
 
+O app segue o idioma do Windows (portugues ou ingles); da para trocar
+em Avancado.
+
 O mic e um projeto independente, sem relacao com os autores do WO Mic.

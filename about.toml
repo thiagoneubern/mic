@@ -1,5 +1,5 @@
-# Configuracao do cargo-about: gera THIRD-PARTY-LICENSES.html com as licencas das
-# bibliotecas embutidas nos executaveis (vai junto no instalador).
+# cargo-about settings: generates THIRD-PARTY-LICENSES.html with the licenses of the
+# libraries built into the executables (shipped with the installer).
 #
 #   cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html
 
@@ -7,8 +7,8 @@ targets = ["x86_64-pc-windows-msvc"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 
-# Licencas aceitas, em ordem de preferencia quando a biblioteca oferece opcoes ("A OR B").
-# O Slint e usado sob a "Royalty-free 2.0" (exige o credito na tela Sobre), nao sob a GPL.
+# Accepted licenses, in order of preference when a library offers a choice ("A OR B").
+# Slint is used under "Royalty-free 2.0" (which requires the credit on the About page), not the GPL.
 accepted = [
     "MIT",
     "Apache-2.0",
@@ -23,7 +23,7 @@ accepted = [
     "CC0-1.0",
 ]
 
-# As bibliotecas do Slint trazem o texto da licenca em LICENSES/, onde o cargo-about nao procura.
+# The Slint crates keep the license text in LICENSES/, where cargo-about does not look.
 [slint.clarify]
 license = "LicenseRef-Slint-Royalty-free-2.0"
 [[slint.clarify.files]]

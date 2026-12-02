@@ -1,18 +1,18 @@
-//! Formato dos pacotes do WO Mic. Especificacao em `docs/protocolo-womic.md`.
+//! WO Mic packet format. Specification in `docs/womic-protocol.md`.
 
-/// Pacote de audio recebido por UDP.
+/// Audio packet received over UDP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioPacket<'a> {
     pub seq: u16,
     pub timestamp_ms: u32,
-    /// Pacote Opus (TOC 0xF8: CELT fullband, 20 ms, mono).
+    /// Opus packet (TOC 0xF8: CELT fullband, 20 ms, mono).
     pub opus: &'a [u8],
 }
 
 const AUDIO_TYPE: u8 = 0x04;
 const AUDIO_HEADER_LEN: usize = 11;
 
-/// Interpreta um datagrama UDP de audio. Retorna `None` se nao tiver o formato esperado.
+/// Parses an audio UDP datagram. Returns `None` if it does not have the expected format.
 pub fn parse_audio(datagram: &[u8]) -> Option<AudioPacket<'_>> {
     if datagram.len() <= AUDIO_HEADER_LEN || datagram[0] != AUDIO_TYPE {
         return None;
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn parses_captured_packet_header() {
-        // Primeiros bytes do pacote seq 1 da captura womic_wifi_01, com payload encurtado.
+        // First bytes of packet seq 1 from the womic_wifi_01 capture, with a shortened payload.
         let mut d = vec![0x04, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0xa2, 0x05, 0xf8, 0x67, 0x86];
         let len = (d.len() - 4) as u16;
         d[2..4].copy_from_slice(&len.to_be_bytes());

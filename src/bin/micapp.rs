@@ -1,5 +1,5 @@
-//! `micapp`: interface grafica do cliente WO Mic.
-//! A janela roda na thread principal; a rede e o audio rodam numa thread de trabalho.
+//! `micapp`: graphical interface of the WO Mic client.
+//! The window runs on the main thread; network and audio run on a worker thread.
 
 #![windows_subsystem = "windows"]
 
@@ -17,11 +17,12 @@ use anyhow::Result;
 use slint::{ComponentHandle, Model, Timer, TimerMode, Weak};
 
 use mic::config::Config;
+use mic::i18n::{self, LanguageSetting, pick, t};
 use mic::{audio, autostart, discover, net, update};
 
 slint::include_modules!();
 
-/// Conexao em andamento: sinal de parada e a thread que a executa.
+/// Connection in progress: the stop signal and the thread running it.
 struct Session {
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
@@ -36,11 +37,11 @@ struct App {
 
 impl App {
     fn save(&self) {
-        // Falha ao salvar nao deve derrubar a interface.
+        // A failure to save must not bring down the interface.
         let _ = self.config.save(&self.config_path);
     }
 
-    /// Pede para a sessao atual parar. Nao espera: quem conectar de novo (ou sair) espera.
+    /// Asks the current session to stop. Does not wait: whoever connects again (or quits) waits.
     fn request_stop(&mut self) -> Option<JoinHandle<()>> {
         self.session.take().map(|s| {
             s.stop.store(true, Ordering::Relaxed);
@@ -50,7 +51,7 @@ impl App {
 }
 
 fn main() -> Result<()> {
-    // Uma copia so: se ja houver uma rodando, ela mostra a janela e esta termina.
+    // Single instance: if one is already running, it shows its window and this one exits.
     let instance = match claim_instance() {
         Instance::AlreadyRunning => return Ok(()),
         Instance::First(listener) => listener,
@@ -61,8 +62,11 @@ fn main() -> Result<()> {
         serve_show_requests(listener, ui.as_weak());
     }
 
+    // Windows language first, so a warning about a broken mic.toml comes out in it too.
+    i18n::set(i18n::system_language());
     let config_path = Config::default_path()?;
     let (config, config_warning) = Config::load_or_recover(&config_path);
+    apply_language(config.language);
     if let Some(warning) = config_warning {
         ui.set_detail(warning.into());
     }
@@ -82,7 +86,7 @@ fn main() -> Result<()> {
         session: None,
     }));
 
-    // Atualizacao: a Release encontrada fica aqui ate o usuario clicar em "Atualizar agora".
+    // Updates: the Release found waits here until the user clicks "Update now".
     ui.set_app_version(update::CURRENT.into());
     let pending_update: Arc<Mutex<Option<update::Release>>> = Arc::default();
     {
@@ -132,7 +136,7 @@ fn main() -> Result<()> {
         let app = app.clone();
         let weak = ui.as_weak();
         ui.on_disconnect_clicked(move || {
-            // A thread termina sozinha em instantes; sera aguardada na proxima conexao ou ao sair.
+            // The thread ends by itself shortly; it is awaited on the next connection or on quit.
             let _ = app.borrow_mut().request_stop();
             if let Some(ui) = weak.upgrade() {
                 ui.set_running(false);
@@ -200,13 +204,13 @@ fn main() -> Result<()> {
             let preferred = ui.get_phone_ip().parse().ok();
             ui.set_searching(true);
             ui.set_state(ConnState::Disconnected);
-            ui.set_detail("Procurando o celular na rede...".into());
+            ui.set_detail(t("Looking for the phone on the network...", "Procurando o celular na rede...").into());
 
             let weak = ui.as_weak();
             thread::spawn(move || {
                 let default_port = Config::default().control_port;
                 let mut found = discover::find_phones(port, preferred);
-                // Nada na porta configurada: tenta a padrao do app (8125).
+                // Nothing on the configured port: try the default port of the app (8125).
                 let mut port_fixed = None;
                 if found.is_empty() && port != default_port {
                     found = discover::find_phones(default_port, preferred);
@@ -217,23 +221,32 @@ fn main() -> Result<()> {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     ui.set_searching(false);
                     let mut detail = match found.as_slice() {
-                        [] => format!(
-                            "Nenhum celular encontrado. O WO Mic está em Start, no mesmo Wi-Fi? \
-                             Confira também se a porta de controle em Avançado ({port}) é a mesma do app."
+                        [] => pick(
+                            format!(
+                                "No phone found. Is WO Mic started, on the same Wi-Fi? \
+                                 Also check that the control port in Advanced ({port}) matches the app's."
+                            ),
+                            format!(
+                                "Nenhum celular encontrado. O WO Mic está em Start, no mesmo Wi-Fi? \
+                                 Confira também se a porta de controle em Avançado ({port}) é a mesma do app."
+                            ),
                         ),
-                        [ip] => format!("Celular encontrado: {ip}"),
-                        [first, ..] => format!(
-                            "Encontrados: {}. Usando {first}.",
-                            found.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ")
-                        ),
+                        [ip] => pick(format!("Phone found: {ip}"), format!("Celular encontrado: {ip}")),
+                        [first, ..] => {
+                            let all = found.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ");
+                            pick(format!("Found: {all}. Using {first}."), format!("Encontrados: {all}. Usando {first}."))
+                        }
                     };
                     if let Some(ip) = found.first() {
                         ui.set_phone_ip(ip.to_string().into());
                     }
                     if let Some(new_port) = port_fixed {
-                        // Salva na thread da janela, onde fica a configuracao.
+                        // Saved on the window thread, where the settings live.
                         ui.invoke_control_port_found(new_port.into());
-                        detail.push_str(&format!(" Porta de controle ajustada para {new_port}."));
+                        detail.push_str(&pick(
+                            format!(" Control port changed to {new_port}."),
+                            format!(" Porta de controle ajustada para {new_port}."),
+                        ));
                     }
                     ui.set_detail(detail.into());
                 });
@@ -252,6 +265,7 @@ fn main() -> Result<()> {
             ui.set_adv_max_buffer(c.max_buffer_ms as i32);
             ui.set_adv_autostart(autostart::is_enabled());
             ui.set_adv_check_updates(c.check_updates);
+            ui.set_adv_language_index(c.language.index() as i32);
             let names = audio::output_device_names();
             ui.set_adv_output_index(index_of_output(&names, &c.output));
             ui.set_outputs(model(names));
@@ -268,6 +282,7 @@ fn main() -> Result<()> {
             ui.set_adv_max_buffer(d.max_buffer_ms as i32);
             ui.set_adv_autostart(false);
             ui.set_adv_check_updates(d.check_updates);
+            ui.set_adv_language_index(d.language.index() as i32);
             let names: Vec<String> = ui.get_outputs().iter().map(|s| s.to_string()).collect();
             ui.set_adv_output_index(index_of_output(&names, &d.output));
         });
@@ -278,11 +293,13 @@ fn main() -> Result<()> {
         ui.on_advanced_save(move || {
             let Some(ui) = weak.upgrade() else { return };
             let mut app = app.borrow_mut();
-            // Os SpinBox ja limitam os valores; o clamp so protege contra surpresas.
+            // The SpinBoxes already limit the values; the clamp only guards against surprises.
             app.config.control_port = ui.get_adv_control_port().clamp(1, 65535) as u16;
             app.config.udp_port = ui.get_adv_udp_port().clamp(1, 65535) as u16;
             app.config.max_buffer_ms = ui.get_adv_max_buffer().clamp(100, 1000) as u32;
             app.config.check_updates = ui.get_adv_check_updates();
+            app.config.language = LanguageSetting::from_index(usize::try_from(ui.get_adv_language_index()).unwrap_or(0));
+            apply_language(app.config.language);
             if let Some(name) = usize::try_from(ui.get_adv_output_index())
                 .ok()
                 .and_then(|i| ui.get_outputs().row_data(i))
@@ -290,7 +307,7 @@ fn main() -> Result<()> {
                 app.config.output = name.to_string();
             }
             app.save();
-            // Mantem a tela aberta se o registro recusar, mostrando o motivo.
+            // Shows the reason if the registry refuses.
             if let Err(e) = autostart::set_enabled(ui.get_adv_autostart()) {
                 ui.set_detail(format!("{e:#}").into());
             }
@@ -298,7 +315,7 @@ fn main() -> Result<()> {
         });
     }
 
-    // Bandeja: fechar a janela no X so a esconde; o microfone continua funcionando.
+    // Tray: closing the window with X only hides it; the microphone keeps working.
     let tray = AppTray::new()?;
     tray.set_status_icon(status_icon(ConnState::Disconnected));
     tray.set_status_text(state_text(ConnState::Disconnected).into());
@@ -314,13 +331,13 @@ fn main() -> Result<()> {
         let _ = slint::quit_event_loop();
     });
 
-    // Medidor e icone da bandeja: leem o estado publicado pela thread de rede.
+    // Meter and tray icon: read the state published by the network thread.
     let meter = Timer::default();
     {
         let app = app.clone();
         let weak = ui.as_weak();
         let tray_weak = tray.as_weak();
-        let mut shown_state = ConnState::Disconnected;
+        let mut shown = (ConnState::Disconnected, i18n::current());
         meter.start(TimerMode::Repeated, Duration::from_millis(50), move || {
             let Some(ui) = weak.upgrade() else { return };
             let state = ui.get_state();
@@ -331,17 +348,17 @@ fn main() -> Result<()> {
             };
             ui.set_level(level);
 
-            if state != shown_state
+            if (state, i18n::current()) != shown
                 && let Some(tray) = tray_weak.upgrade()
             {
                 tray.set_status_icon(status_icon(state));
                 tray.set_status_text(state_text(state).into());
-                shown_state = state;
+                shown = (state, i18n::current());
             }
         });
     }
 
-    // Aberto pelo Windows ao entrar (--tray): fica so na bandeja e conecta ao ultimo celular.
+    // Started by Windows at sign-in (--tray): stays in the tray and connects to the last phone.
     let started_by_windows = std::env::args().any(|a| a == autostart::TRAY_ARG);
     if started_by_windows {
         if is_valid_ip(&ui.get_phone_ip()) {
@@ -352,7 +369,7 @@ fn main() -> Result<()> {
     }
     tray.show()?;
 
-    // Verificacao automatica de atualizacao: no maximo uma vez por dia.
+    // Automatic update check: at most once a day.
     {
         let mut app = app.borrow_mut();
         let due = now_secs().saturating_sub(app.config.last_update_check) >= UPDATE_INTERVAL_SECS;
@@ -360,11 +377,11 @@ fn main() -> Result<()> {
             start_update_check(&mut app, &ui, &pending_update, false);
         }
     }
-    // Continua rodando com a janela escondida enquanto o icone estiver na bandeja; "Sair" encerra.
+    // Keeps running with the window hidden while the icon is in the tray; "Quit" ends it.
     slint::run_event_loop()?;
     drop(tray);
 
-    // Saindo: encerra a conexao com o celular e salva as preferencias.
+    // Quitting: closes the connection to the phone and saves the preferences.
     let mut app = app.borrow_mut();
     if let Some(thread) = app.request_stop() {
         let _ = thread.join();
@@ -393,7 +410,7 @@ fn connect(app: &mut App, ui: &AppWindow) {
     let thread_stop = stop.clone();
 
     let thread = thread::spawn(move || {
-        // A sessao anterior precisa liberar a porta UDP antes de abrirmos outra.
+        // The previous session must release the UDP port before we open another.
         if let Some(prev) = previous {
             let _ = prev.join();
         }
@@ -411,17 +428,17 @@ fn connect(app: &mut App, ui: &AppWindow) {
 
     ui.set_running(true);
     ui.set_state(ConnState::Connecting);
-    ui.set_detail(format!("Celular {}", ui.get_phone_ip()).into());
+    ui.set_detail(phone_text(&ui.get_phone_ip()).into());
 }
 
-/// Tempo entre tentativas de reabrir a saida de audio.
+/// Time between attempts to reopen the audio output.
 const OUTPUT_RETRY: Duration = Duration::from_secs(3);
 
-/// Roda na thread de trabalho: abre o audio e mantem a conexao ate `stop`. Se a saida de audio
-/// falhar ou sumir (VB-CABLE desativado ou removido), avisa na janela e tenta reabri-la.
+/// Runs on the worker thread: opens the audio and keeps the connection until `stop`. If the audio
+/// output fails or disappears (VB-CABLE disabled or removed), says so in the window and retries.
 fn worker(s: &net::Settings, output: &str, stop: &AtomicBool, weak: &Weak<AppWindow>, ip: &str) -> Result<()> {
     let emit = event_handler(stop, weak, ip);
-    // As saidas de audio so ficam abertas durante a conexao (deixa o PC suspender).
+    // The audio outputs stay open only while connected (lets the PC sleep).
     let mut opener = net::DeviceOpener::new(output);
     loop {
         match net::run(s, &mut opener, stop, &emit) {
@@ -437,31 +454,37 @@ fn worker(s: &net::Settings, output: &str, stop: &AtomicBool, weak: &Weak<AppWin
     }
 }
 
-/// Leva os eventos do cliente de rede para a janela.
+/// Takes the network client events to the window.
 fn event_handler<'a>(stop: &'a AtomicBool, weak: &Weak<AppWindow>, ip: &str) -> impl Fn(net::Event) + 'a {
     let ip = ip.to_string();
     let weak = weak.clone();
     move |event| {
         if stop.load(Ordering::Relaxed) {
-            return; // usuario ja desconectou: nao sobrescrever o estado da janela
+            return; // the user already disconnected: do not overwrite the window state
         }
         let ip = ip.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| match event {
             net::Event::Log(_) => {}
             net::Event::Connecting => {
                 ui.set_state(ConnState::Connecting);
-                // Depois de um erro, mantem o motivo visivel enquanto tenta de novo.
+                // After an error, keep the reason visible while retrying.
                 if ui.get_detail().is_empty() {
-                    ui.set_detail(format!("Celular {ip}").into());
+                    ui.set_detail(phone_text(&ip).into());
                 }
             }
             net::Event::Connected => {
                 ui.set_state(ConnState::Connected);
-                ui.set_detail(format!("Celular {ip}").into());
+                ui.set_detail(phone_text(&ip).into());
             }
             net::Event::Disconnected(why) => {
                 ui.set_state(ConnState::Error);
-                ui.set_detail(format!("{}. Tentando de novo...", capitalize(&why)).into());
+                ui.set_detail(
+                    pick(
+                        format!("{}. Trying again...", capitalize(&why)),
+                        format!("{}. Tentando de novo...", capitalize(&why)),
+                    )
+                    .into(),
+                );
             }
         });
     }
@@ -475,14 +498,14 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Consulta o GitHub numa thread. `manual` = clique em "Verificar atualizacoes" (mostra o
-/// resultado na tela Sobre mesmo quando nao ha nada novo ou da erro).
+/// Asks GitHub on a thread. `manual` = a click on "Check for updates" (shows the result on the
+/// About page even when there is nothing new or it fails).
 fn start_update_check(app: &mut App, ui: &AppWindow, pending: &Arc<Mutex<Option<update::Release>>>, manual: bool) {
     app.config.last_update_check = now_secs();
     app.save();
     ui.set_update_busy(true);
     if manual {
-        ui.set_update_message("Verificando...".into());
+        ui.set_update_message(t("Checking...", "Verificando...").into());
     }
     let weak = ui.as_weak();
     let pending = pending.clone();
@@ -493,29 +516,44 @@ fn start_update_check(app: &mut App, ui: &AppWindow, pending: &Arc<Mutex<Option<
             match result {
                 Ok(Some(release)) => {
                     let version = release.version.to_string();
-                    ui.set_update_message(format!("Nova versão {version} disponível. Veja o aviso na tela principal.").into());
+                    ui.set_update_message(
+                        pick(
+                            format!("New version {version} available. See the notice on the main page."),
+                            format!("Nova versão {version} disponível. Veja o aviso na tela principal."),
+                        )
+                        .into(),
+                    );
                     ui.set_update_version(version.into());
                     ui.set_update_progress("".into());
                     if let Ok(mut p) = pending.lock() {
                         *p = Some(release);
                     }
                 }
-                Ok(None) if manual => ui.set_update_message(
-                    format!("Você já tem a versão mais recente ({}).", update::CURRENT).into(),
+                Ok(None) if manual => {
+                    let current = update::CURRENT;
+                    ui.set_update_message(
+                        pick(
+                            format!("You already have the latest version ({current})."),
+                            format!("Você já tem a versão mais recente ({current})."),
+                        )
+                        .into(),
+                    );
+                }
+                Err(e) if manual => ui.set_update_message(
+                    pick(format!("Could not check: {e:#}"), format!("Não foi possível verificar: {e:#}")).into(),
                 ),
-                Err(e) if manual => ui.set_update_message(format!("Não foi possível verificar: {e:#}").into()),
-                // Verificacao automatica: falhas e "nada novo" nao incomodam o usuario.
+                // Automatic check: failures and "nothing new" do not bother the user.
                 _ => {}
             }
         });
     });
 }
 
-/// Baixa, confere e abre o instalador; se tudo der certo, fecha o app para ele atualizar.
+/// Downloads, verifies and opens the installer; if all goes well, closes the app so it can update.
 fn start_update_install(ui: &AppWindow, pending: &Arc<Mutex<Option<update::Release>>>) {
     let Some(release) = pending.lock().ok().and_then(|p| p.clone()) else { return };
     ui.set_update_busy(true);
-    ui.set_update_progress("Baixando...".into());
+    ui.set_update_progress(t("Downloading...", "Baixando...").into());
     let weak = ui.as_weak();
     thread::spawn(move || {
         let mut shown = u64::MAX;
@@ -523,36 +561,46 @@ fn start_update_install(ui: &AppWindow, pending: &Arc<Mutex<Option<update::Relea
             let percent = (done * 100).checked_div(total);
             if percent.unwrap_or(0) != shown {
                 shown = percent.unwrap_or(0);
-                let text = percent.map_or_else(|| "Baixando...".to_string(), |p| format!("Baixando... {p}%"));
+                let base = t("Downloading...", "Baixando...");
+                let text = percent.map_or_else(|| base.to_string(), |p| format!("{base} {p}%"));
                 let _ = weak.upgrade_in_event_loop(move |ui| ui.set_update_progress(text.into()));
             }
         });
         let outcome = downloaded.and_then(|path| {
             let _ = weak.upgrade_in_event_loop(|ui| {
-                ui.set_update_progress("Abrindo o instalador (o Windows vai pedir permissão)...".into())
+                ui.set_update_progress(
+                    t(
+                        "Opening the installer (Windows will ask for permission)...",
+                        "Abrindo o instalador (o Windows vai pedir permissão)...",
+                    )
+                    .into(),
+                )
             });
             update::launch_installer(&path)
         });
         let _ = weak.upgrade_in_event_loop(move |ui| match outcome {
-            // O instalador fecha o app de qualquer jeito; saindo antes, a conexao com o celular
-            // e encerrada direito e as preferencias ficam salvas.
+            // The installer closes the app anyway; quitting first closes the connection to the phone
+            // properly and keeps the preferences saved.
             Ok(()) => {
                 let _ = slint::quit_event_loop();
             }
             Err(e) => {
                 ui.set_update_busy(false);
-                ui.set_update_progress(format!("A atualização não foi feita: {e:#}").into());
+                ui.set_update_progress(
+                    pick(format!("The update was not done: {e:#}"), format!("A atualização não foi feita: {e:#}"))
+                        .into(),
+                );
             }
         });
     });
 }
 
-/// Porta local (so 127.0.0.1) usada para detectar outra copia do micapp.
+/// Local port (127.0.0.1 only) used to detect another copy of micapp.
 const INSTANCE_PORT: u16 = 47_821;
 const SHOW_REQUEST: &[u8] = b"mic:show";
 
 enum Instance {
-    /// Esta e a primeira copia. O listener e `None` se a porta estiver ocupada por outro programa.
+    /// This is the first copy. The listener is `None` if another program holds the port.
     First(Option<TcpListener>),
     AlreadyRunning,
 }
@@ -566,13 +614,26 @@ fn claim_instance() -> Instance {
                 let _ = other.write_all(SHOW_REQUEST);
                 Instance::AlreadyRunning
             }
-            // Porta ocupada por outra coisa: segue normalmente, so sem a protecao.
+            // Port held by something else: carry on, just without the protection.
             Err(_) => Instance::First(None),
         },
     }
 }
 
-/// Atende pedidos de "mostrar a janela" vindos de uma segunda copia.
+/// Serves "show the window" requests from a second copy.
+/// Switches the interface language: Slint texts (`@tr`, updated live in open windows) and the
+/// messages built in Rust (`i18n::t`).
+fn apply_language(setting: LanguageSetting) {
+    let language = setting.resolve();
+    i18n::set(language);
+    // Only fails if the translations were not bundled; the window then stays in English.
+    let _ = slint::select_bundled_translation(language.code());
+}
+
+fn phone_text(ip: &str) -> String {
+    pick(format!("Phone {ip}"), format!("Celular {ip}"))
+}
+
 fn serve_show_requests(listener: TcpListener, weak: Weak<AppWindow>) {
     thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
@@ -590,14 +651,14 @@ fn serve_show_requests(listener: TcpListener, weak: Weak<AppWindow>) {
 
 fn state_text(state: ConnState) -> &'static str {
     match state {
-        ConnState::Connected => "Conectado",
-        ConnState::Connecting => "Conectando...",
-        ConnState::Error => "Sem conexão",
-        ConnState::Disconnected => "Desconectado",
+        ConnState::Connected => t("Connected", "Conectado"),
+        ConnState::Connecting => t("Connecting...", "Conectando..."),
+        ConnState::Error => t("No connection", "Sem conexão"),
+        ConnState::Disconnected => t("Disconnected", "Desconectado"),
     }
 }
 
-/// Icone da bandeja: circulo cinza, amarelo, verde ou vermelho (mesmas cores da janela).
+/// Tray icon: grey, yellow, green or red circle (same colors as the window).
 fn status_icon(state: ConnState) -> slint::Image {
     let (r, g, b) = match state {
         ConnState::Connected => (0x2e, 0xb8, 0x4f),
@@ -611,13 +672,13 @@ fn status_icon(state: ConnState) -> slint::Image {
     for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i as u32 % N) as f32, (i as u32 / N) as f32);
         let d = ((x - c).powi(2) + (y - c).powi(2)).sqrt();
-        let alpha = (c + 0.5 - d).clamp(0.0, 1.0); // borda suavizada de 1 px
+        let alpha = (c + 0.5 - d).clamp(0.0, 1.0); // 1 px anti-aliased edge
         *px = slint::Rgba8Pixel { r, g, b, a: (alpha * 255.0) as u8 };
     }
     slint::Image::from_rgba8(buf)
 }
 
-/// Posicao, na lista, da saida configurada (busca por trecho do nome, como `find_output_device`).
+/// Position in the list of the configured output (matches part of the name, like `find_output_device`).
 fn index_of_output(names: &[String], configured: &str) -> i32 {
     let needle = configured.to_lowercase();
     names
@@ -631,7 +692,7 @@ fn model(names: Vec<String>) -> slint::ModelRc<slint::SharedString> {
     slint::ModelRc::new(slint::VecModel::from(items))
 }
 
-/// Converte o nivel RMS (0..1) numa barra de 0..1 em escala de dB (-60 dB a 0 dB).
+/// Converts the RMS level (0..1) into a 0..1 bar on a dB scale (-60 dB to 0 dB).
 fn meter_level(rms: f32) -> f32 {
     if rms <= 0.0 {
         return 0.0;
@@ -647,12 +708,12 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-/// Mantem so digitos e pontos, no maximo 15 caracteres ("255.255.255.255").
+/// Keeps only digits and dots, at most 15 characters ("255.255.255.255").
 fn sanitize_ip(typed: &str) -> String {
     typed.chars().filter(|c| c.is_ascii_digit() || *c == '.').take(15).collect()
 }
 
-/// IPv4 valido para um celular na rede local (recusa 0.0.0.0, broadcast e multicast).
+/// Valid IPv4 address for a phone on the local network (rejects 0.0.0.0, broadcast and multicast).
 fn is_valid_ip(ip: &str) -> bool {
     ip.parse::<std::net::Ipv4Addr>()
         .is_ok_and(|a| !a.is_unspecified() && !a.is_broadcast() && !a.is_multicast())
@@ -674,20 +735,20 @@ mod tests {
         assert!(is_valid_ip("192.168.0.246"));
         assert!(is_valid_ip("10.0.0.5"));
         for bad in ["", "192.168.0", "192.168.0.256", "999.1.1.1", "192.168.01.5", "1..2.3", "0.0.0.0", "255.255.255.255", "224.0.0.1"] {
-            assert!(!is_valid_ip(bad), "{bad} deveria ser invalido");
+            assert!(!is_valid_ip(bad), "{bad} should be invalid");
         }
     }
 
     #[test]
     fn finds_configured_output() {
         let names = vec![
-            "Alto-falantes (Realtek(R) Audio)".to_string(),
+            "Speakers (Realtek(R) Audio)".to_string(),
             "CABLE In 16ch (VB-Audio Virtual Cable)".to_string(),
             "CABLE Input (VB-Audio Virtual Cable) [Speaker] via S/PDIF".to_string(),
         ];
         assert_eq!(index_of_output(&names, "CABLE Input"), 2);
         assert_eq!(index_of_output(&names, "cable input"), 2);
-        assert_eq!(index_of_output(&names, "nao existe"), 0);
+        assert_eq!(index_of_output(&names, "does not exist"), 0);
     }
 
     #[test]

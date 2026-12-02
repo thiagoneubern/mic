@@ -1,12 +1,12 @@
-# Gera o instalador e cria uma Release em rascunho quando uma tag "v*" e enviada.
+# Builds the installer and creates a draft Release when a "v*" tag is pushed.
 #
-#   1. Mude a "version" no Cargo.toml (ex.: 0.2.0) e faca commit.
+#   1. Change "version" in Cargo.toml (e.g. 0.2.0) and commit.
 #   2. git tag v0.2.0
 #   3. git push origin main v0.2.0
-#   4. Revise o rascunho em github.com/thiagoneubern/mic/releases e clique em Publish.
+#   4. Review the draft at github.com/thiagoneubern/mic/releases and click Publish.
 #
-# Tambem da para rodar manualmente (aba Actions > Release > Run workflow): ai so gera o
-# instalador como artefato para teste, sem criar Release.
+# It can also be run by hand (Actions tab > Release > Run workflow): then it only builds the
+# installer as an artifact for testing, without creating a Release.
 
 name: Release
 
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # criar a Release e anexar os arquivos
+  contents: write # create the Release and attach the files
 
 jobs:
   release:
@@ -25,31 +25,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Conferir se a tag bate com o Cargo.toml
+      - name: Check that the tag matches Cargo.toml
         if: github.ref_type == 'tag'
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           if ("v$version" -ne $env:GITHUB_REF_NAME) {
-            throw "A tag $env:GITHUB_REF_NAME nao corresponde a versao $version do Cargo.toml"
+            throw "Tag $env:GITHUB_REF_NAME does not match version $version in Cargo.toml"
           }
 
-      - name: Atualizar o Rust
+      - name: Update Rust
         shell: pwsh
         run: |
           rustup update stable --no-self-update
           rustup default stable
           rustc --version
 
-      - name: Instalar o cargo-about
+      - name: Install cargo-about
         shell: pwsh
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
-      - name: Gerar o instalador
+      - name: Build the installer
         shell: pwsh
         run: ./scripts/build-release.ps1
 
-      - name: Guardar o instalador (execucao manual)
+      - name: Keep the installer (manual run)
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v7
         with:
@@ -59,7 +59,7 @@ jobs:
             dist/mic-setup-*.exe.sha256
             dist/release-notes.md
 
-      - name: Criar a Release (rascunho)
+      - name: Create the Release (draft)
         if: github.ref_type == 'tag'
         shell: pwsh
         env:

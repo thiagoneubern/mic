@@ -1,150 +1,161 @@
 # mic
 
-Cliente de PC (Windows) para o app **WO Mic** do celular, escrito em Rust. Substitui o cliente
-oficial: recebe o áudio do celular pela rede e o entrega num microfone virtual, que qualquer
-programa (Discord, OBS, Meet…) pode usar. Testado com iPhone; Android ainda não foi testado.
+**English** | [Português](README.pt-BR.md)
 
-Projeto pessoal, sem relação com o WO Mic. O protocolo foi obtido por engenharia reversa e está
-documentado em [docs/protocolo-womic.md](docs/protocolo-womic.md).
+A Windows PC client for the **WO Mic** phone app, written in Rust. It replaces the official client:
+it receives the phone's audio over the network and feeds it into a virtual microphone that any
+program (Discord, OBS, Meet…) can use. Tested with iPhone; Android has not been tested yet.
 
-## Baixar e instalar
+Independent personal project, not affiliated with WO Mic. The protocol was reverse engineered and
+is documented in [docs/womic-protocol.md](docs/womic-protocol.md).
 
-1. Baixe o `mic-setup-<versão>.exe` na página de
-   [Releases](https://github.com/thiagoneubern/mic/releases) e execute.
-2. O instalador inclui o [VB-CABLE](https://vb-cable.com) (microfone virtual da VB-Audio). Se ele
-   ainda não estiver no PC, a janela dele abre: clique em **Install Driver** e reinicie no final.
-3. Como o instalador não tem assinatura digital paga, o Windows pode mostrar "O Windows protegeu o
-   computador". Clique em **Mais informações → Executar assim mesmo**.
+## Download and install
 
-## Como funciona
+1. Download `mic-setup-<version>.exe` from the
+   [Releases](https://github.com/thiagoneubern/mic/releases) page and run it.
+2. The installer bundles [VB-CABLE](https://vb-cable.com) (VB-Audio's virtual microphone). If it is
+   not on the PC yet, its window opens: click **Install Driver** and restart at the end.
+3. The installer has no paid code-signing certificate, so Windows may show "Windows protected your
+   PC". Click **More info → Run anyway**.
+
+## How it works
 
 ```
-Celular (app WO Mic) ──TCP 8125: controle──► mic ──► "CABLE Input" ──► "CABLE Output" ◄── Discord, OBS...
-                     ──UDP: áudio Opus────►
+Phone (WO Mic app) ──TCP 8125: control──► mic ──► "CABLE Input" ──► "CABLE Output" ◄── Discord, OBS...
+                   ──UDP: Opus audio─────►
 ```
 
-- Controle por TCP (handshake e keepalive) e áudio Opus 48 kHz mono por UDP, um pacote a cada 20 ms.
-- Decodificação com a libopus (crate `opus`), saída via WASAPI (crate `cpal`).
-- Jitter buffer de 60 ms, ocultação de pacotes perdidos, limite de latência e reconexão automática.
+- Control over TCP (handshake and keepalive) and 48 kHz mono Opus audio over UDP, one packet every 20 ms.
+- Decoding with libopus (`opus` crate), output through WASAPI (`cpal` crate).
+- 60 ms jitter buffer, packet loss concealment, latency limit and automatic reconnection.
 
-## Requisitos
+## Requirements
 
 - Windows 10/11
-- [VB-CABLE](https://vb-audio.com/Cable/) instalado (fornece o microfone virtual)
-- Para compilar: Rust (rustup), Build Tools do Visual Studio e [CMake](https://cmake.org/) no PATH
-  (necessário para compilar a libopus)
+- [VB-CABLE](https://vb-audio.com/Cable/) installed (provides the virtual microphone)
+- To build: Rust (rustup), Visual Studio Build Tools and [CMake](https://cmake.org/) on the PATH
+  (needed to build libopus)
 
-## Compilar
+## Build
 
 ```powershell
 cargo build --release
 ```
 
-Gera `target\release\micapp.exe` (aplicativo com janela) e `target\release\mic.exe` (terminal).
+Produces `target\release\micapp.exe` (windowed app) and `target\release\mic.exe` (command line).
 
-## Gerar o instalador
+## Build the installer
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
-Gera `dist\mic-setup-<versão>.exe` (e o `.sha256`). Precisa do
+Produces `dist\mic-setup-<version>.exe` (and its `.sha256`). Requires
 [Inno Setup 7](https://jrsoftware.org/inno-setup) (`winget install --id JRSoftware.InnoSetup.7 -e`),
-do `cargo-about` (`cargo install cargo-about --locked --features cli`) e do pacote oficial do
-VB-CABLE na pasta `vendor\` (se faltar, o script baixa do site oficial e confere o SHA-256). A
-versão vem do `Cargo.toml`.
+`cargo-about` (`cargo install cargo-about --locked --features cli`) and the official VB-CABLE
+package in `vendor\` (if missing, the script downloads it from the official site and checks its
+SHA-256). The version comes from `Cargo.toml`.
 
-## Publicar uma versão
+## Publish a release
 
-O GitHub Actions ([release.yml](.github/workflows/release.yml)) gera o instalador sozinho:
+GitHub Actions ([release.yml](.github/workflows/release.yml)) builds the installer automatically:
 
-1. Mude a `version` no `Cargo.toml` (ex.: `0.2.0`) e faça commit.
-2. Crie e envie a tag: `git tag v0.2.0` e `git push origin main v0.2.0`.
-3. Em ~15 minutos aparece um **rascunho** em Releases, com o instalador anexado. Revise as notas e
-   clique em **Publish release**.
+1. Change `version` in `Cargo.toml` (e.g. `0.5.0`) and commit.
+2. Create and push the tag: `git tag v0.5.0` and `git push origin main v0.5.0`.
+3. After ~15 minutes a **draft** appears under Releases with the installer attached. Review the
+   notes and click **Publish release**.
 
-Para só testar o build, use **Actions → Release → Run workflow**: o instalador fica disponível
-como artefato, sem criar Release.
+To only test the build, use **Actions → Release → Run workflow**: the installer becomes available
+as an artifact, without creating a release.
 
-## Instalar a partir do código (desenvolvimento)
+## Install from source (development)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Compila e copia os programas para `%LOCALAPPDATA%\Programs\mic`, com atalho **mic** no menu
-Iniciar, sem administrador. Para remover, use `scripts\uninstall.ps1`. Não use junto com o
-instalador oficial.
+Builds and copies the programs to `%LOCALAPPDATA%\Programs\mic`, with a Start menu shortcut, without
+administrator rights. To remove, use `scripts\uninstall.ps1`. Do not use it together with the
+official installer.
 
-## Usar
+## Usage
 
-1. No celular, abra o WO Mic, escolha Wi-Fi e toque em **Start**.
-2. Abra o **mic - Microfone do celular** pelo menu Iniciar (digite "mic" ou "microfone"), clique em **Procurar** (ou digite o IP mostrado no celular) e
-   depois em **Conectar**.
-3. No programa que vai usar o microfone, escolha **CABLE Output (VB-Audio Virtual Cable)**.
+1. On the phone, open WO Mic, choose Wi-Fi and tap **Start**.
+2. Open **mic - Phone microphone** from the Start menu (type "mic"), click **Search** (or type the IP
+   shown on the phone) and then **Connect**.
+3. In the program that will use the microphone, choose **CABLE Output (VB-Audio Virtual Cable)**.
 
-Na tela **Avançado**, a opção **Iniciar com o Windows** faz o mic abrir na bandeja ao entrar no
-Windows e conectar sozinho ao último celular.
+The app follows the Windows language (English or Portuguese); it can be changed in **Advanced**.
 
-A opção **Melhorar voz** (cartão Microfone) corta graves abaixo de 80 Hz, reduz o ruído de fundo
-com o [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) (via `nnnoiseless`), nivela o volume da voz
-em -20 LUFS (medido pela ponderação K da [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770))
-e segura os picos em -1 dBFS com um limitador. Acrescenta cerca de 12 ms de atraso. A **Redução de ruído** tem três níveis: Leve (até 10 dB), Médio
-(até 18 dB) e Forte (sem limite, o padrão); os níveis menores soam mais naturais em ambientes
-muito barulhentos.
+In **Advanced**, **Start with Windows** opens mic in the tray when you sign in and connects to the
+last phone automatically.
 
-**Atualizações:** uma vez por dia o mic consulta as Releases deste repositório. Quando há versão
-nova, a tela principal mostra um aviso com **Atualizar agora**: o mic baixa o instalador, confere o
-SHA-256 publicado, abre o instalador (o Windows pede permissão de administrador) e reabre na versão
-nova, com as configurações mantidas. A verificação pode ser desligada em **Avançado**, e a tela
-**Sobre** mostra a versão instalada.
+**Enhance voice** (Microphone card) cuts lows below 80 Hz, reduces background noise with
+[RNNoise](https://gitlab.xiph.org/xiph/rnnoise) (via `nnnoiseless`), levels the voice at -20 LUFS
+(measured with the K-weighting of [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770)) and holds
+peaks at -1 dBFS with a limiter. It adds about 12 ms of latency. **Noise reduction** has three
+levels: Light (up to 10 dB), Medium (up to 18 dB) and Strong (no limit, the default); the lower
+levels sound more natural in very noisy places.
 
-A latência fica estável mesmo em sessões longas: o mic ajusta a velocidade de reprodução em até
-0,5% (imperceptível) para compensar a diferença entre o relógio do celular e o do PC.
+**Updates:** once a day mic checks this repository's releases. When there is a new version, the
+main screen shows a notice with **Update now**: mic downloads the installer, checks the published
+SHA-256, opens the installer (Windows asks for administrator permission) and reopens on the new
+version, keeping your settings. Checking can be turned off in **Advanced**, and **About** shows the
+installed version.
 
-Só uma cópia do programa roda por vez: abrir de novo apenas mostra a janela que já existe.
+Latency stays stable even in long sessions: mic adjusts the playback speed by up to 0.5%
+(inaudible) to compensate for the difference between the phone's clock and the PC's.
 
-Fechar a janela no X não encerra o programa: ele continua na bandeja (perto do relógio). Clique no
-ícone para reabrir a janela; clique com o botão direito e escolha **Sair** para encerrar. A cor do
-ícone mostra o status: cinza = desconectado, amarelo = conectando, verde = conectado, vermelho = erro.
+The audio devices are only open while the phone is connected, so the PC can sleep while mic waits
+in the tray. If the virtual microphone stops working (VB-CABLE disabled or removed), mic shows a
+notice and reconnects by itself when it comes back.
 
-As preferências (IP, volume, portas, saída) ficam em `%APPDATA%\mic\mic.toml`. A tela
-**Avançado** edita as portas, a saída de áudio e a latência máxima.
+Only one copy of the program runs at a time: opening it again just shows the existing window.
 
-### Comandos do `mic.exe`
+Closing the window with X does not quit the program: it stays in the tray (next to the clock).
+Click the icon to reopen the window; right-click and choose **Quit** to exit. The icon color shows
+the status: gray = disconnected, yellow = connecting, green = connected, red = error.
 
-| Comando | O que faz |
+Settings (IP, volume, ports, output) are stored in `%APPDATA%\mic\mic.toml`. **Advanced** edits the
+ports, the audio output and the maximum latency.
+
+### `mic.exe` commands
+
+| Command | What it does |
 |---|---|
-| `mic` | Conecta usando o `mic.toml` |
-| `mic connect [ip] [--port N] [--udp N] [--out NOME] [--max-buffer MS] [--gain DB] [--enhance on\|off] [--noise leve\|medio\|forte]` | Conecta sobrescrevendo valores do `mic.toml` |
-| `mic find` | Procura o celular com o WO Mic na rede |
-| `mic check-update [--download]` | Consulta a última versão no GitHub (e baixa e confere o instalador, sem instalar) |
-| `mic list` | Lista os dispositivos de saída |
-| `mic tone [s] [--speed F] [--max-buffer MS] [--out NOME]` | Toca 440 Hz; `--speed` simula a diferença de relógio do celular e mostra o buffer |
-| `mic probe [s] [entrada]` | Mede o nível de uma entrada (padrão: CABLE Output) |
-| `mic replay <pacotes.txt> [saída] [--enhance [--noise NÍVEL]]` | Toca uma captura do WO Mic exportada pelo TShark (opcionalmente com Melhorar voz) |
+| `mic` | Connects using `mic.toml` |
+| `mic connect [ip] [--port N] [--udp N] [--out NAME] [--max-buffer MS] [--gain DB] [--enhance on\|off] [--noise light\|medium\|strong]` | Connects, overriding values from `mic.toml` |
+| `mic find` | Searches the network for the phone running WO Mic |
+| `mic check-update [--download]` | Checks the latest version on GitHub (and downloads and verifies the installer, without installing) |
+| `mic list` | Lists the output devices |
+| `mic tone [s] [--speed F] [--max-buffer MS] [--out NAME]` | Plays 440 Hz; `--speed` simulates the phone's clock drift and shows the buffer |
+| `mic probe [s] [input]` | Measures the level of an input (default: CABLE Output) |
+| `mic replay <packets.txt> [output] [--enhance [--noise LEVEL]]` | Plays a WO Mic capture exported with TShark (optionally with Enhance voice) |
 
-## Estrutura
+## Layout
 
-| Caminho | Conteúdo |
+| Path | Contents |
 |---|---|
-| `src/net.rs` | Protocolo de controle, recepção UDP, perdas, latência, reconexão |
-| `src/protocol.rs` | Formato dos pacotes de áudio |
-| `src/audio.rs` | Saída de áudio e jitter buffer |
+| `src/net.rs` | Control protocol, UDP reception, losses, latency, reconnection |
+| `src/protocol.rs` | Audio packet format |
+| `src/audio.rs` | Audio output and jitter buffer |
 | `src/config.rs` | `mic.toml` |
-| `src/discover.rs` | Procura o celular na rede |
-| `src/dsp.rs` | Melhorar voz: filtro de graves, redução de ruído e nivelador |
-| `src/autostart.rs` | Iniciar com o Windows |
-| `src/update.rs` | Verificação, download e instalação de atualizações |
+| `src/discover.rs` | Searches the network for the phone |
+| `src/dsp.rs` | Enhance voice: high-pass filter, noise reduction, leveler and limiter |
+| `src/autostart.rs` | Start with Windows |
+| `src/update.rs` | Checking, downloading and installing updates |
 | `src/main.rs` | `mic.exe` |
-| `src/bin/micapp.rs` | `micapp.exe` (janela e bandeja) |
-| `ui/app.slint` | Interface (Slint, estilo Fluent) |
-| `scripts/` | Instalação e remoção |
-| `tools/pcap2opus` | Converte uma captura em arquivo `.opus` |
-| `docs/` | Especificação do protocolo |
+| `src/bin/micapp.rs` | `micapp.exe` (window and tray) |
+| `ui/app.slint` | User interface (Slint, Fluent style) |
+| `ui/translations/` | Interface translations (gettext `.po`) |
+| `assets/icon/` | App icon and the script that draws it |
+| `installer/` | Inno Setup installer and release notes template |
+| `scripts/` | Release build, development install and removal |
+| `tools/pcap2opus` | Converts a capture into an `.opus` file |
+| `docs/` | Protocol specification |
 
-## Licença
+## License
 
-Código sob a licença [MIT](LICENSE). Bibliotecas de terceiros mantêm as próprias licenças: a
-interface usa o [Slint](https://slint.dev) (licença Royalty-free, com crédito na tela **Sobre**) e
-o áudio usa a [libopus](https://opus-codec.org) (licença BSD).
+Code under the [MIT](LICENSE) license. Third-party libraries keep their own licenses: the interface
+uses [Slint](https://slint.dev) (Royalty-free license, credited in **About**) and the audio uses
+[libopus](https://opus-codec.org) (BSD license).

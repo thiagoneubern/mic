@@ -1,4 +1,4 @@
-//! Cliente de PC para o app WO Mic: recebe o audio do iPhone e toca num microfone virtual.
+//! PC client for the WO Mic app: receives the phone's audio and plays it into a virtual microphone.
 
 pub mod audio;
 #[cfg(windows)]
@@ -6,9 +6,10 @@ pub mod autostart;
 pub mod config;
 pub mod discover;
 pub mod dsp;
+pub mod i18n;
 pub mod net;
 pub mod protocol;
 pub mod update;
 
-/// Tempo minimo de audio acumulado antes de comecar a tocar.
+/// Minimum amount of buffered audio before playback starts.
 pub const PREFILL_MS: u32 = 60;

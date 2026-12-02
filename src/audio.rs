@@ -1,8 +1,8 @@
-//! Saida de audio: toca amostras mono 48 kHz (f32) num dispositivo do Windows via cpal/WASAPI.
+//! Audio output: plays 48 kHz mono samples (f32) on a Windows device through cpal/WASAPI.
 //!
-//! A rede (ou um gerador de teste) escreve no `Producer` de um ring buffer; o callback de
-//! audio le do `Consumer`. Um jitter buffer simples segura o inicio da reproducao ate haver
-//! `prefill_ms` de audio acumulado e volta a acumular quando o buffer esvazia (underrun).
+//! The network (or a test generator) writes into the `Producer` of a ring buffer; the audio
+//! callback reads from the `Consumer`. A simple jitter buffer holds playback back until
+//! `prefill_ms` of audio has built up, and builds up again when the buffer runs dry (underrun).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
@@ -13,24 +13,26 @@ use cpal::{Device, FromSample, OutputCallbackInfo, SampleFormat, SizedSample, St
 use ringbuf::HeapCons;
 use ringbuf::traits::{Consumer, Observer};
 
-/// Taxa do audio que chega do WO Mic (Opus 48 kHz mono).
+use crate::i18n::{pick, t};
+
+/// Rate of the audio coming from WO Mic (Opus 48 kHz mono).
 pub const SOURCE_RATE: u32 = 48_000;
 
-/// Contadores lidos pela thread principal enquanto o audio toca.
+/// Counters read by the main thread while audio plays.
 #[derive(Default)]
 pub struct Stats {
     pub underruns: AtomicU64,
     pub frames_played: AtomicU64,
-    /// Ajuste de velocidade atual em partes por milhao (+ = tocando mais rapido).
+    /// Current speed adjustment in parts per million (+ = playing faster).
     pub correction_ppm: AtomicI32,
-    /// O stream morreu (dispositivo removido, desativado ou invalidado); precisa ser recriado.
+    /// The stream died (device removed, disabled or invalidated); it must be recreated.
     failure: std::sync::Mutex<Option<String>>,
 }
 
 impl Stats {
-    /// Erros graves do cpal marcam a saida como falha. `Xrun` (engasgo), `DeviceChanged`
-    /// (rota padrao mudou, o stream segue) e `RealtimeDenied` (sem prioridade de tempo real)
-    /// nao interrompem o audio (documentacao de `cpal::ErrorKind`).
+    /// Serious cpal errors mark the output as failed. `Xrun` (glitch), `DeviceChanged` (the
+    /// default route changed, the stream goes on) and `RealtimeDenied` (no real-time priority)
+    /// do not stop the audio (see the `cpal::ErrorKind` documentation).
     fn record_error(&self, err: &cpal::Error) {
         use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
         if matches!(err.kind(), Xrun | DeviceChanged | RealtimeDenied) {
@@ -45,13 +47,13 @@ impl Stats {
 }
 
 impl Output {
-    /// `Some(motivo)` se a saida parou de funcionar e precisa ser reaberta.
+    /// `Some(reason)` if the output stopped working and must be reopened.
     pub fn failure(&self) -> Option<String> {
         self.stats.failure.lock().ok().and_then(|f| f.clone())
     }
 }
 
-/// Mantem o stream vivo; ao ser descartado, o audio para.
+/// Keeps the stream alive; when dropped, the audio stops.
 pub struct Output {
     _stream: cpal::Stream,
     pub stats: Arc<Stats>,
@@ -59,7 +61,7 @@ pub struct Output {
     pub device_channels: u16,
 }
 
-/// Lista os dispositivos de saida (nome e configuracao padrao).
+/// Lists the output devices (name and default configuration).
 pub fn list_output_devices() -> Result<()> {
     let host = cpal::default_host();
     println!("Host: {}", host.id().name());
@@ -67,22 +69,22 @@ pub fn list_output_devices() -> Result<()> {
     for device in host.output_devices()? {
         let mut name = device_name(&device);
         if default_id.is_some() && device.id().ok() == default_id {
-            name.push_str("   <== saida padrao do Windows");
+            name.push_str("   <== Windows default output");
         }
         match device.default_output_config() {
             Ok(cfg) => println!(
-                "  - {name}\n      {} Hz, {} canal(is), {:?}",
+                "  - {name}\n      {} Hz, {} channel(s), {:?}",
                 cfg.sample_rate(),
                 cfg.channels(),
                 cfg.sample_format()
             ),
-            Err(e) => println!("  - {name}\n      (sem config padrao: {e})"),
+            Err(e) => println!("  - {name}\n      (no default config: {e})"),
         }
     }
     Ok(())
 }
 
-/// Nomes de todos os dispositivos de saida, na ordem do Windows.
+/// Names of all output devices, in Windows' order.
 pub fn output_device_names() -> Vec<String> {
     cpal::default_host()
         .output_devices()
@@ -90,22 +92,27 @@ pub fn output_device_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Saida padrao do Windows (normalmente os alto-falantes ou fones).
+/// Windows' default output (usually the speakers or headphones).
 pub fn default_output_device() -> Option<Device> {
     cpal::default_host().default_output_device()
 }
 
-/// Procura um dispositivo de saida cujo nome contenha `needle` (sem diferenciar maiusculas).
+/// Finds an output device whose name contains `needle` (case-insensitive).
 pub fn find_output_device(needle: &str) -> Result<Device> {
     let host = cpal::default_host();
-    let needle = needle.to_lowercase();
+    let lower = needle.to_lowercase();
     host.output_devices()?
-        .find(|d| device_name(d).to_lowercase().contains(&needle))
-        .ok_or_else(|| anyhow!("dispositivo de saida contendo \"{needle}\" nao encontrado"))
+        .find(|d| device_name(d).to_lowercase().contains(&lower))
+        .ok_or_else(|| {
+            anyhow!(pick(
+                format!("no output device containing \"{needle}\" was found"),
+                format!("dispositivo de saída contendo \"{needle}\" não encontrado")
+            ))
+        })
 }
 
-/// Diagnostico: grava `secs` segundos de um dispositivo de entrada (ex.: "CABLE Output")
-/// e imprime o nivel em dB a cada 0,5 s.
+/// Diagnostics: records `secs` seconds from an input device (e.g. "CABLE Output") and prints
+/// the level in dB every 0.5 s.
 pub fn probe_input(needle: &str, secs: u64) -> Result<()> {
     use std::sync::Mutex;
 
@@ -114,15 +121,15 @@ pub fn probe_input(needle: &str, secs: u64) -> Result<()> {
     let device = host
         .input_devices()?
         .find(|d| device_name(d).to_lowercase().contains(&lower))
-        .ok_or_else(|| anyhow!("dispositivo de entrada contendo \"{needle}\" nao encontrado"))?;
+        .ok_or_else(|| anyhow!("no input device containing \"{needle}\" was found"))?;
     let supported = device.default_input_config()?;
     if supported.sample_format() != SampleFormat::F32 {
-        return Err(anyhow!("probe so suporta entrada F32"));
+        return Err(anyhow!("probe only supports F32 input"));
     }
     let config: StreamConfig = supported.into();
     let channels = config.channels as usize;
     let window = config.sample_rate as usize / 2;
-    println!("Entrada: {} ({} Hz)", device_name(&device), config.sample_rate);
+    println!("Input: {} ({} Hz)", device_name(&device), config.sample_rate);
 
     let levels = Arc::new(Mutex::new(Vec::<f32>::new()));
     let sink = levels.clone();
@@ -140,7 +147,7 @@ pub fn probe_input(needle: &str, secs: u64) -> Result<()> {
                 }
             }
         },
-        |err| eprintln!("erro na entrada: {err}"),
+        |err| eprintln!("input error: {err}"),
         None,
     )?;
     stream.play()?;
@@ -158,14 +165,15 @@ pub fn device_name(device: &Device) -> String {
     device
         .description()
         .map(|d| d.to_string())
-        .unwrap_or_else(|_| "<sem nome>".into())
+        .unwrap_or_else(|_| "<no name>".into())
 }
 
-/// Inicia a reproducao no `device`, consumindo amostras mono 48 kHz de `source`.
+/// Starts playback on `device`, consuming 48 kHz mono samples from `source`.
 pub fn start(device: &Device, source: HeapCons<f32>, prefill_ms: u32) -> Result<Output> {
-    let supported = device
-        .default_output_config()
-        .context("falha ao obter a configuracao padrao do dispositivo")?;
+    let supported = device.default_output_config().context(t(
+        "could not get the device's default configuration",
+        "falha ao obter a configuração padrão do dispositivo",
+    ))?;
     let format = supported.sample_format();
     let config: StreamConfig = supported.into();
     let stats = Arc::new(Stats::default());
@@ -174,9 +182,12 @@ pub fn start(device: &Device, source: HeapCons<f32>, prefill_ms: u32) -> Result<
         SampleFormat::F32 => build::<f32>(device, &config, source, prefill_ms, stats.clone()),
         SampleFormat::I16 => build::<i16>(device, &config, source, prefill_ms, stats.clone()),
         SampleFormat::I32 => build::<i32>(device, &config, source, prefill_ms, stats.clone()),
-        other => Err(anyhow!("formato de amostra nao suportado: {other}")),
+        other => Err(anyhow!(pick(
+            format!("unsupported sample format: {other}"),
+            format!("formato de amostra não suportado: {other}")
+        ))),
     }?;
-    stream.play().context("falha ao iniciar o stream")?;
+    stream.play().context(t("could not start the audio stream", "falha ao iniciar o stream de áudio"))?;
 
     Ok(Output {
         _stream: stream,
@@ -186,39 +197,39 @@ pub fn start(device: &Device, source: HeapCons<f32>, prefill_ms: u32) -> Result<
     })
 }
 
-/// Compensa a diferenca entre o relogio do celular e o da placa de som.
+/// Compensates for the difference between the phone's clock and the sound card's.
 ///
-/// Controle proporcional-integral sobre o nivel do buffer (em ms): acima do alvo, toca um
-/// pouco mais rapido; abaixo, um pouco mais devagar. Assim a latencia fica estavel sem
-/// descartar audio (estalo) nem esvaziar o buffer (soluco). A variacao maxima, 0,5%, nao e
-/// perceptivel na voz.
+/// Proportional-integral control over the buffer level (in ms): above the target it plays a
+/// little faster; below it, a little slower. That keeps latency steady without dropping audio
+/// (a click) or draining the buffer (a hiccup). The maximum change, 0.5%, is not noticeable in
+/// speech.
 struct DriftControl {
     target_ms: f64,
-    /// Nivel suavizado: os pacotes chegam a cada 20 ms, entao o nivel bruto oscila.
+    /// Smoothed level: packets arrive every 20 ms, so the raw level oscillates.
     smoothed_ms: f64,
-    /// Parte integral: aprende a diferenca constante entre os relogios.
+    /// Integral part: learns the constant difference between the clocks.
     integral: f64,
 }
 
 impl DriftControl {
-    /// Correcao por ms de erro (200 ppm/ms: 20 ms acima do alvo = +0,4%).
+    /// Correction per ms of error (200 ppm/ms: 20 ms above the target = +0.4%).
     const KP: f64 = 200e-6;
-    /// Integracao do erro (20 ppm por ms de erro a cada segundo).
+    /// Error integration (20 ppm per ms of error every second).
     const KI: f64 = 20e-6;
     const MAX: f64 = 0.005;
-    /// Constante de tempo da suavizacao do nivel, em segundos.
+    /// Time constant of the level smoothing, in seconds.
     const SMOOTHING_S: f64 = 1.0;
 
     fn new(target_ms: f64) -> Self {
         Self { target_ms, smoothed_ms: target_ms, integral: 0.0 }
     }
 
-    /// Depois de reencher o buffer: recomeca a media, mas mantem o que ja aprendeu da deriva.
+    /// After refilling the buffer: restarts the average but keeps what it learned about the drift.
     fn restart(&mut self) {
         self.smoothed_ms = self.target_ms;
     }
 
-    /// Recebe o nivel atual e o tempo desde a ultima chamada; devolve a correcao (ex.: 0.002).
+    /// Takes the current level and the time since the last call; returns the correction (e.g. 0.002).
     fn update(&mut self, buffered_ms: f64, dt_s: f64) -> f64 {
         let alpha = (dt_s / Self::SMOOTHING_S).min(1.0);
         self.smoothed_ms += alpha * (buffered_ms - self.smoothed_ms);
@@ -241,13 +252,13 @@ where
     let channels = config.channels as usize;
     let device_rate = config.sample_rate as f64;
     let prefill = (SOURCE_RATE as usize * prefill_ms as usize) / 1000;
-    // Reamostragem linear: converte 48 kHz para a taxa do dispositivo e, com a correcao de
-    // deriva, toca um pouco mais rapido ou mais devagar.
+    // Linear resampling: converts 48 kHz to the device rate and, with the drift correction,
+    // plays a little faster or slower.
     let base_step = SOURCE_RATE as f64 / device_rate;
     let mut drift = DriftControl::new(prefill_ms as f64 + 10.0);
 
     let mut buffering = true;
-    let mut phase = 0.0f64; // posicao fracionaria entre `prev` e `next`
+    let mut phase = 0.0f64; // fractional position between `prev` and `next`
     let mut prev = 0.0f32;
     let mut next = 0.0f32;
 
@@ -277,7 +288,7 @@ where
                     match source.try_pop() {
                         Some(s) => next = s,
                         None => {
-                            // Acabou o audio: silencio e volta a acumular.
+                            // Out of audio: silence, and build up again.
                             buffering = true;
                             stats.underruns.fetch_add(1, Ordering::Relaxed);
                             prev = 0.0;
@@ -300,31 +311,31 @@ where
             *config,
             callback,
             move |err| {
-                eprintln!("erro no stream de audio: {err}");
+                eprintln!("audio stream error: {err}");
                 error_stats.record_error(&err);
             },
             None,
         )
-        .context("falha ao criar o stream de saida")
+        .context(t("could not create the output stream", "falha ao criar o stream de saída"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::DriftControl;
 
-    /// Simula `secs` segundos com o celular `speed` vezes mais rapido que a placa de som.
-    /// Devolve o nivel final do buffer (ms) e a correcao final.
+    /// Simulates `secs` seconds with the phone `speed` times faster than the sound card.
+    /// Returns the final buffer level (ms) and the final correction.
     fn simulate(speed: f64, secs: f64) -> (f64, f64) {
-        let dt = 0.01; // callbacks de 10 ms
+        let dt = 0.01; // 10 ms callbacks
         let mut ctl = DriftControl::new(70.0);
         let mut buffered_ms = 70.0;
         let mut correction = 0.0;
         let mut t = 0.0;
         while t < secs {
             correction = ctl.update(buffered_ms, dt);
-            // Entra `speed` ms de audio por ms real; sai (1 + correcao).
+            // `speed` ms of audio comes in per real ms; (1 + correction) goes out.
             buffered_ms += 1000.0 * dt * (speed - (1.0 + correction));
-            assert!(buffered_ms > 20.0 && buffered_ms < 150.0, "buffer saiu da faixa: {buffered_ms} ms em {t} s");
+            assert!(buffered_ms > 20.0 && buffered_ms < 150.0, "buffer out of range: {buffered_ms} ms at {t} s");
             t += dt;
         }
         (buffered_ms, correction)
@@ -333,15 +344,15 @@ mod tests {
     #[test]
     fn converges_with_fast_phone() {
         let (ms, corr) = simulate(1.004, 120.0);
-        assert!((ms - 70.0).abs() < 3.0, "nivel {ms}");
-        assert!((corr - 0.004).abs() < 0.0003, "correcao {corr}");
+        assert!((ms - 70.0).abs() < 3.0, "level {ms}");
+        assert!((corr - 0.004).abs() < 0.0003, "correction {corr}");
     }
 
     #[test]
     fn converges_with_slow_phone() {
         let (ms, corr) = simulate(0.996, 120.0);
-        assert!((ms - 70.0).abs() < 3.0, "nivel {ms}");
-        assert!((corr + 0.004).abs() < 0.0003, "correcao {corr}");
+        assert!((ms - 70.0).abs() < 3.0, "level {ms}");
+        assert!((corr + 0.004).abs() < 0.0003, "correction {corr}");
     }
 
     #[test]

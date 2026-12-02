@@ -1,4 +1,4 @@
-# Embute o runtime do Visual C++ nos executaveis, para que rodem em PCs sem o
-# "Microsoft Visual C++ Redistributable" instalado.
+# Links the Visual C++ runtime into the executables, so they run on PCs without the
+# "Microsoft Visual C++ Redistributable" installed.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]

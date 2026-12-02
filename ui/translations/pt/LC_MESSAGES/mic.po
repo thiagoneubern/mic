@@ -1,0 +1,163 @@
+# Portuguese (Brazil) translation of the mic interface.
+# The English source texts are the @tr("...") strings in ui/app.slint.
+msgid ""
+msgstr ""
+"Project-Id-Version: mic\n"
+"Language: pt\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "Advanced"
+msgstr "Avançado"
+
+msgid "Audio"
+msgstr "Áudio"
+
+msgid "Audio port"
+msgstr "Porta de áudio"
+
+msgid "Automatic (Windows)"
+msgstr "Automático (Windows)"
+
+msgid "Back"
+msgstr "Voltar"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Changes take effect on the next connection."
+msgstr "As mudanças valem na próxima conexão."
+
+msgid "Check for updates"
+msgstr "Verificar atualizações"
+
+msgid "Checking..."
+msgstr "Verificando..."
+
+msgid "Connect"
+msgstr "Conectar"
+
+msgid "Connected"
+msgstr "Conectado"
+
+msgid "Connecting..."
+msgstr "Conectando..."
+
+msgid "Connection"
+msgstr "Conexão"
+
+msgid "Control port"
+msgstr "Porta de controle"
+
+msgid "Disconnect"
+msgstr "Desconectar"
+
+msgid "Disconnected"
+msgstr "Desconectado"
+
+msgid "Enhance voice"
+msgstr "Melhorar voz"
+
+msgid "General"
+msgstr "Geral"
+
+msgid "Hear on speakers"
+msgstr "Ouvir no alto-falante"
+
+msgid "Higher values avoid dropouts on unstable Wi-Fi, but add delay."
+msgstr "Valores maiores evitam cortes em Wi-Fi instável, mas aumentam o atraso."
+
+msgid "In other programs, choose the \"CABLE Output\" microphone."
+msgstr "Nos outros programas, escolha o microfone \"CABLE Output\"."
+
+msgid "Independent project, not affiliated with the authors of WO Mic."
+msgstr "Projeto independente, sem relação com os autores do WO Mic."
+
+msgid "Invalid IP address. Use the format 192.168.0.246"
+msgstr "IP inválido. Use o formato 192.168.0.246"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Light"
+msgstr "Leve"
+
+msgid "Maximum latency (ms)"
+msgstr "Latência máxima (ms)"
+
+msgid "Medium"
+msgstr "Médio"
+
+msgid "Microphone"
+msgstr "Microfone"
+
+msgid "New version {} available"
+msgstr "Nova versão {} disponível"
+
+msgid "No connection"
+msgstr "Sem conexão"
+
+msgid "Noise reduction"
+msgstr "Redução de ruído"
+
+msgid "Once a day, checks GitHub for a new version."
+msgstr "Uma vez por dia, consulta o GitHub para ver se há versão nova."
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Opens in the tray, without a window, and connects to the last phone by itself."
+msgstr "Abre na bandeja, sem janela, e conecta sozinho ao último celular usado."
+
+msgid "Output (virtual microphone)"
+msgstr "Saída (microfone virtual)"
+
+msgid "PC client for the WO Mic app."
+msgstr "Cliente de PC para o app WO Mic."
+
+msgid "Phone IP address (shown in the WO Mic app)"
+msgstr "IP do celular (aparece no app WO Mic)"
+
+msgid "Quit"
+msgstr "Sair"
+
+msgid "Reduces background noise and keeps the voice volume steady."
+msgstr "Reduz o ruído de fundo e deixa o volume da voz constante."
+
+msgid "Restore defaults"
+msgstr "Restaurar padrão"
+
+msgid "Save"
+msgstr "Salvar"
+
+msgid "Search"
+msgstr "Procurar"
+
+msgid "Searching..."
+msgstr "Procurando..."
+
+msgid "Start with Windows"
+msgstr "Iniciar com o Windows"
+
+msgid "Strong"
+msgstr "Forte"
+
+msgid "The control port must match the one set in the phone app."
+msgstr "A porta de controle precisa ser a mesma configurada no app do celular."
+
+msgid "Update now"
+msgstr "Atualizar agora"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "What's new"
+msgstr "Novidades"
+
+msgid "e.g. 192.168.0.246"
+msgstr "ex.: 192.168.0.246"

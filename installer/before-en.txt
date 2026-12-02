@@ -1,0 +1,24 @@
+mic - use your phone as a microphone on your PC
+
+What will be installed:
+
+  - mic: the program that receives the audio from the WO Mic phone app.
+
+  - VB-CABLE (only if it is not installed yet): the virtual microphone
+    used by mic. VB-CABLE is a program by VB-Audio Software
+    (www.vb-cable.com), included here unmodified. It is "donationware":
+    if you find it useful, consider supporting its author on the
+    official website. When its window opens, click "Install Driver".
+    You will need to restart the computer afterwards.
+
+How to use it after installing:
+
+  1. On the phone, open the WO Mic app, choose Wi-Fi and tap Start.
+  2. Open "mic - Phone microphone" from the Start menu (type "mic"),
+     click Search and then Connect.
+  3. In Discord, OBS, Meet etc., choose the "CABLE Output" microphone.
+
+The app follows the Windows language (English or Portuguese); you can
+change it in Advanced.
+
+mic is an independent project, not affiliated with the authors of WO Mic.

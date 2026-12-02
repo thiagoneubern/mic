@@ -1,9 +1,9 @@
-//! Procura o celular com o WO Mic na rede local.
+//! Finds the phone running WO Mic on the local network.
 //!
-//! O app nao se anuncia na rede (sem Bonjour/broadcast; conferido por captura em 29/11/2026),
-//! entao testamos a porta de controle em cada endereco da sub-rede do PC e so aceitamos quem
-//! responde ao "hello" exatamente como o WO Mic. A conferencia evita confundir com outros
-//! servicos na mesma porta (ex.: 8125 e a porta padrao do StatsD).
+//! The app does not announce itself on the network (no Bonjour/broadcast; checked with a capture
+//! on 2026-11-29), so we try the control port on every address of the PC's subnet and only accept
+//! hosts that answer the "hello" exactly like WO Mic. That check avoids mistaking other services
+//! on the same port for the phone (e.g. 8125 is StatsD's default port).
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
@@ -18,10 +18,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
 const REPLY_TIMEOUT: Duration = Duration::from_millis(1500);
 const WORKERS: usize = 64;
 
-/// IPv4 do PC na rede local (a interface da rota padrao).
+/// The PC's IPv4 address on the local network (the interface of the default route).
 ///
-/// `connect` num socket UDP so escolhe a rota; nenhum pacote e enviado. O endereco usado e
-/// de documentacao (RFC 5737), nao pertence a ninguem.
+/// `connect` on a UDP socket only picks the route; no packet is sent. The address used is a
+/// documentation address (RFC 5737) that belongs to no one.
 pub fn local_ipv4() -> Option<Ipv4Addr> {
     let socket = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
@@ -31,14 +31,14 @@ pub fn local_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
-/// No maximo quantas redes /24 vasculhar (cada uma tem 254 enderecos).
+/// At most how many /24 networks to scan (each has 254 addresses).
 const MAX_NETWORKS: usize = 4;
 
-/// IPv4 privados do PC em placas ativas, uma por rede /24.
+/// The PC's private IPv4 addresses on active adapters, one per /24 network.
 ///
-/// Com VPN ligado, a rota padrao (ver [`local_ipv4`]) passa pelo tunel e aponta para a rede
-/// errada; por isso olhamos todas as placas. Placas ponto a ponto (tipicas de VPN) vao por
-/// ultimo, a rede da rota padrao vai primeiro se for de uma placa comum.
+/// With a VPN on, the default route (see [`local_ipv4`]) goes through the tunnel and points to
+/// the wrong network, so we look at every adapter. Point-to-point adapters (typical of VPNs) go
+/// last; the default route's network goes first when it belongs to a regular adapter.
 pub fn local_networks() -> Vec<Ipv4Addr> {
     let mut found: Vec<(bool, Ipv4Addr)> = if_addrs::get_if_addrs()
         .unwrap_or_default()
@@ -50,7 +50,7 @@ pub fn local_networks() -> Vec<Ipv4Addr> {
         })
         .collect();
     if let Some(route) = local_ipv4() {
-        // Mantem a placa da rota padrao na frente (o sort e estavel).
+        // Keep the default route's adapter in front (the sort is stable).
         found.sort_by_key(|(_, ip)| *ip != route);
     }
     found.sort_by_key(|(p2p, _)| *p2p);
@@ -68,8 +68,8 @@ fn same_24(a: Ipv4Addr, b: Ipv4Addr) -> bool {
     a.octets()[..3] == b.octets()[..3]
 }
 
-/// Enderecos a testar em varias redes: `preferred` primeiro, depois a rede dele (se for uma das
-/// do PC) e as demais. Os proprios IPs do PC ficam de fora.
+/// Addresses to try across several networks: `preferred` first, then its network (if it is one
+/// of the PC's) and the others. The PC's own addresses are left out.
 pub fn candidates_in(locals: &[Ipv4Addr], preferred: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
     let mut ordered: Vec<Ipv4Addr> = locals.to_vec();
     if let Some(p) = preferred {
@@ -86,7 +86,7 @@ pub fn candidates_in(locals: &[Ipv4Addr], preferred: Option<Ipv4Addr>) -> Vec<Ip
     list
 }
 
-/// Enderecos a testar: `preferred` primeiro, depois os demais da mesma rede /24 do PC.
+/// Addresses to try: `preferred` first, then the rest of the PC's /24 network.
 pub fn candidates(local: Ipv4Addr, preferred: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
     let [a, b, c, _] = local.octets();
     let mut list: Vec<Ipv4Addr> = preferred.into_iter().collect();
@@ -98,7 +98,7 @@ pub fn candidates(local: Ipv4Addr, preferred: Option<Ipv4Addr>) -> Vec<Ipv4Addr>
     list
 }
 
-/// Verdadeiro se quem responde em `addr` fala o protocolo do WO Mic.
+/// True if whoever answers at `addr` speaks the WO Mic protocol.
 pub fn is_womic(addr: SocketAddr) -> bool {
     let Ok(mut tcp) = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) else { return false };
     let _ = tcp.set_read_timeout(Some(REPLY_TIMEOUT));
@@ -118,8 +118,8 @@ pub fn is_womic(addr: SocketAddr) -> bool {
     ok
 }
 
-/// Procura celulares com o WO Mic na rede do PC. Leva cerca de 1 a 3 segundos.
-/// Devolve os IPs encontrados, com `preferred` primeiro se ele responder.
+/// Looks for phones running WO Mic on the PC's network. Takes about 1 to 3 seconds.
+/// Returns the addresses found, with `preferred` first if it answers.
 pub fn find_phones(port: u16, preferred: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
     let mut locals = local_networks();
     if locals.is_empty() {
@@ -147,7 +147,7 @@ pub fn find_phones(port: u16, preferred: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
     });
 
     let mut found = found.into_inner().unwrap();
-    found.sort_by_key(|(i, _)| *i); // mantem `preferred` na frente
+    found.sort_by_key(|(i, _)| *i); // keeps `preferred` in front
     found.into_iter().map(|(_, ip)| ip).collect()
 }
 
@@ -162,39 +162,39 @@ mod tests {
         let preferred = Ipv4Addr::new(192, 168, 0, 246);
         let list = candidates(local, Some(preferred));
         assert_eq!(list[0], preferred);
-        assert_eq!(list.len(), 253); // 1..=254 sem o proprio PC
+        assert_eq!(list.len(), 253); // 1..=254 without the PC itself
         assert!(!list.contains(&local));
         assert_eq!(list.iter().filter(|ip| **ip == preferred).count(), 1);
     }
 
     #[test]
     fn searches_every_network_with_the_preferred_one_first() {
-        // PC com a rede de casa e um VPN (10.2.0.x).
+        // A PC on the home network plus a VPN (10.2.0.x).
         let home = Ipv4Addr::new(192, 168, 0, 137);
         let vpn = Ipv4Addr::new(10, 2, 0, 2);
         let phone = Ipv4Addr::new(192, 168, 0, 246);
         let list = candidates_in(&[vpn, home], Some(phone));
         assert_eq!(list[0], phone);
-        // Depois do celular, a rede dele (de casa) vem antes da rede do VPN.
+        // After the phone, its (home) network comes before the VPN network.
         let first_vpn = list.iter().position(|ip| ip.octets()[0] == 10).unwrap();
         let last_home = list.iter().rposition(|ip| ip.octets()[0] == 192).unwrap();
         assert!(last_home < first_vpn);
-        // Celular + resto da rede de casa (253 menos o celular) + rede do VPN, sem repetir.
+        // Phone + rest of the home network (253 minus the phone) + VPN network, no repeats.
         assert_eq!(list.len(), 1 + 252 + 253);
         assert!(!list.contains(&home) && !list.contains(&vpn));
     }
 
     #[test]
     fn this_pc_has_at_least_one_local_network() {
-        // Em qualquer PC conectado deve aparecer ao menos uma rede privada.
+        // Any connected PC should show at least one private network.
         let nets = local_networks();
         assert!(nets.len() <= MAX_NETWORKS);
         for ip in &nets {
-            assert!(ip.is_private(), "{ip} nao e privado");
+            assert!(ip.is_private(), "{ip} is not private");
         }
     }
 
-    /// Servidor falso na maquina local que responde como o WO Mic (ou nao).
+    /// Fake server on the local machine that answers like WO Mic (or not).
     fn fake_server(reply: &'static [u8]) -> SocketAddr {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -210,14 +210,14 @@ mod tests {
 
     #[test]
     fn recognizes_womic_reply() {
-        // Resposta real do iPhone ao hello: tipo 0x65, tamanho 2, "00 04".
+        // The iPhone's real reply to hello: type 0x65, length 2, "00 04".
         assert!(is_womic(fake_server(&[0x65, 0, 0, 0, 2, 0x00, 0x04])));
     }
 
     #[test]
     fn rejects_other_services() {
         assert!(!is_womic(fake_server(b"HTTP/1.1 400 Bad Request\r\n")));
-        // Porta fechada.
+        // Closed port.
         let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap();
         assert!(!is_womic(closed));
     }

@@ -1,5 +1,5 @@
-//! Atualizacao: consulta a ultima Release no GitHub, baixa o instalador, confere o SHA-256
-//! e abre o instalador em modo de atualizacao (ele fecha o app, atualiza e o reabre).
+//! Updates: asks GitHub for the latest Release, downloads the installer, checks its SHA-256 and
+//! opens the installer in update mode (it closes the app, updates it and reopens it).
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -9,21 +9,23 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-/// Versao deste executavel (do Cargo.toml).
+use crate::i18n::{pick, t};
+
+/// Version of this executable (from Cargo.toml).
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "thiagoneubern/mic";
 const USER_AGENT: &str = concat!("mic-updater/", env!("CARGO_PKG_VERSION"));
-/// So baixamos arquivos publicados nas Releases deste repositorio.
+/// We only download files published in this repository's Releases.
 const DOWNLOAD_PREFIX: &str = "https://github.com/thiagoneubern/mic/releases/download/";
 const PAGE_PREFIX: &str = "https://github.com/thiagoneubern/mic/releases/";
-/// Argumento que o instalador entende como "atualizacao automatica" (ver installer/mic.iss).
+/// Arguments the installer understands as "automatic update" (see installer/mic.iss).
 pub const INSTALLER_ARGS: &str = "/SILENT /SUPPRESSMSGBOXES /NORESTART /AUTOUPDATE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
 
 impl Version {
-    /// Aceita "0.3.0" ou "v0.3.0".
+    /// Accepts "0.3.0" or "v0.3.0".
     pub fn parse(s: &str) -> Option<Self> {
         let mut parts = s.trim().trim_start_matches('v').split('.');
         let mut next = || parts.next()?.parse().ok();
@@ -32,7 +34,7 @@ impl Version {
     }
 
     pub fn current() -> Self {
-        Self::parse(CURRENT).expect("versao do Cargo.toml no formato x.y.z")
+        Self::parse(CURRENT).expect("Cargo.toml version in x.y.z format")
     }
 }
 
@@ -42,17 +44,17 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// Uma Release publicada, com os enderecos ja conferidos.
+/// A published Release, with its addresses already checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
-    /// Pagina da Release (notas).
+    /// Release page (notes).
     pub page_url: String,
     pub setup_url: String,
     pub sha256_url: String,
 }
 
-/// Cliente HTTPS usando o SChannel e os certificados do proprio Windows.
+/// HTTPS client using SChannel and Windows' own certificates.
 fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     ureq::Agent::config_builder()
@@ -68,25 +70,27 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// Ultima Release publicada (ignora rascunhos e pre-lancamentos, como a API do GitHub).
+/// Latest published Release (skips drafts and pre-releases, like the GitHub API).
 pub fn latest() -> Result<Release> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let json = agent()
         .get(&url)
         .header("Accept", "application/vnd.github+json")
         .call()
-        .context("não foi possível consultar o GitHub")?
+        .context(t("could not reach GitHub", "não foi possível consultar o GitHub"))?
         .body_mut()
         .read_to_string()
-        .context("resposta do GitHub incompleta")?;
+        .context(t("incomplete reply from GitHub", "resposta do GitHub incompleta"))?;
     parse_release(&json)
 }
 
-/// Interpreta o JSON de `GET /repos/{repo}/releases/latest`.
+/// Parses the JSON from `GET /repos/{repo}/releases/latest`.
 pub fn parse_release(json: &str) -> Result<Release> {
-    let v: serde_json::Value = serde_json::from_str(json).context("resposta do GitHub inválida")?;
-    let tag = v["tag_name"].as_str().context("release sem tag")?;
-    let version = Version::parse(tag).with_context(|| format!("tag fora do padrão: {tag}"))?;
+    let v: serde_json::Value =
+        serde_json::from_str(json).context(t("invalid reply from GitHub", "resposta do GitHub inválida"))?;
+    let tag = v["tag_name"].as_str().context(t("release without a tag", "release sem tag"))?;
+    let version = Version::parse(tag)
+        .with_context(|| pick(format!("unexpected tag: {tag}"), format!("tag fora do padrão: {tag}")))?;
     let page_url = v["html_url"].as_str().unwrap_or_default().to_string();
 
     let asset = |name: &str| -> Result<String> {
@@ -94,9 +98,17 @@ pub fn parse_release(json: &str) -> Result<Release> {
             .as_array()
             .and_then(|list| list.iter().find(|a| a["name"] == name))
             .and_then(|a| a["browser_download_url"].as_str())
-            .with_context(|| format!("a release {tag} não tem o arquivo {name}"))?;
+            .with_context(|| {
+                pick(
+                    format!("release {tag} does not have the file {name}"),
+                    format!("a release {tag} não tem o arquivo {name}"),
+                )
+            })?;
         if !url.starts_with(DOWNLOAD_PREFIX) {
-            bail!("endereço de download inesperado: {url}");
+            bail!(pick(
+                format!("unexpected download address: {url}"),
+                format!("endereço de download inesperado: {url}")
+            ));
         }
         Ok(url.to_string())
     };
@@ -109,34 +121,35 @@ pub fn parse_release(json: &str) -> Result<Release> {
     })
 }
 
-/// `Some(release)` se houver versao mais nova que esta.
+/// `Some(release)` if there is a version newer than this one.
 pub fn check() -> Result<Option<Release>> {
     let release = latest()?;
     Ok((release.version > Version::current()).then_some(release))
 }
 
-/// Le o hash de um arquivo `.sha256` no formato "hash  nome".
+/// Reads the hash from a `.sha256` file in the "hash  name" format.
 pub fn parse_sha256_file(text: &str) -> Result<[u8; 32]> {
-    let hex = text.split_whitespace().next().context("arquivo .sha256 vazio")?;
+    let hex = text.split_whitespace().next().context(t("empty .sha256 file", "arquivo .sha256 vazio"))?;
     if hex.len() != 64 {
-        bail!("hash SHA-256 com tamanho inválido");
+        bail!(t("SHA-256 hash has the wrong length", "hash SHA-256 com tamanho inválido"));
     }
     let mut out = [0u8; 32];
     for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).context("hash SHA-256 inválido")?;
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
+            .context(t("invalid SHA-256 hash", "hash SHA-256 inválido"))?;
     }
     Ok(out)
 }
 
-/// Baixa o instalador para uma pasta temporaria e confere o SHA-256 publicado.
-/// `progress(baixado, total)` e chamado durante o download (`total` = 0 se desconhecido).
+/// Downloads the installer to a temporary folder and checks the published SHA-256.
+/// `progress(downloaded, total)` is called during the download (`total` = 0 if unknown).
 pub fn download(release: &Release, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
     let agent = agent();
     let expected = parse_sha256_file(
         &agent
             .get(&release.sha256_url)
             .call()
-            .context("falha ao baixar o .sha256")?
+            .context(t("could not download the .sha256 file", "falha ao baixar o .sha256"))?
             .body_mut()
             .read_to_string()?,
     )?;
@@ -145,7 +158,10 @@ pub fn download(release: &Release, mut progress: impl FnMut(u64, u64)) -> Result
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("mic-setup-{}.exe", release.version));
 
-    let response = agent.get(&release.setup_url).call().context("falha ao baixar o instalador")?;
+    let response = agent
+        .get(&release.setup_url)
+        .call()
+        .context(t("could not download the installer", "falha ao baixar o instalador"))?;
     let total = response
         .headers()
         .get("content-length")
@@ -153,12 +169,14 @@ pub fn download(release: &Release, mut progress: impl FnMut(u64, u64)) -> Result
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     let mut reader = response.into_body().into_with_config().limit(200 * 1024 * 1024).reader();
-    let mut file = File::create(&path).with_context(|| format!("falha ao criar {}", path.display()))?;
+    let mut file = File::create(&path).with_context(|| {
+        pick(format!("could not create {}", path.display()), format!("falha ao criar {}", path.display()))
+    })?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
     loop {
-        let n = reader.read(&mut buf).context("download interrompido")?;
+        let n = reader.read(&mut buf).context(t("download interrupted", "download interrompido"))?;
         if n == 0 {
             break;
         }
@@ -172,25 +190,29 @@ pub fn download(release: &Release, mut progress: impl FnMut(u64, u64)) -> Result
 
     if hasher.finalize().as_slice() != expected {
         let _ = std::fs::remove_file(&path);
-        bail!("o arquivo baixado não confere com o SHA-256 publicado; a atualização foi cancelada");
+        bail!(t(
+            "the downloaded file does not match the published SHA-256; the update was cancelled",
+            "o arquivo baixado não confere com o SHA-256 publicado; a atualização foi cancelada"
+        ));
     }
     Ok(path)
 }
 
-/// Abre o instalador pedindo permissao de administrador (UAC) ao Windows.
+/// Opens the installer, asking Windows for administrator permission (UAC).
 #[cfg(windows)]
 pub fn launch_installer(path: &std::path::Path) -> Result<()> {
     shell_open(&path.to_string_lossy(), Some(INSTALLER_ARGS))
 }
 
-/// Abre a pagina da Release no navegador padrao.
+/// Opens the Release page in the default browser.
 #[cfg(windows)]
 pub fn open_page(release: &Release) -> Result<()> {
     shell_open(&release.page_url, None)
 }
 
-/// `ShellExecuteW` com o verbo "open": abre URLs no navegador e, para um executavel que exige
-/// administrador, mostra o pedido do UAC (o `std::process::Command` falharia com erro 740).
+/// `ShellExecuteW` with the "open" verb: opens URLs in the browser and, for an executable that
+/// requires administrator rights, shows the UAC prompt (`std::process::Command` would fail with
+/// error 740).
 #[cfg(windows)]
 fn shell_open(target: &str, args: Option<&str>) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -211,9 +233,13 @@ fn shell_open(target: &str, args: Option<&str>) -> Result<()> {
             SW_SHOWNORMAL,
         )
     };
-    // Pela documentacao do ShellExecuteW, valores ate 32 indicam erro.
-    if result as isize <= 32 {
-        bail!("o Windows não conseguiu abrir {target} (código {})", result as isize);
+    // Per the ShellExecuteW documentation, values up to 32 mean an error.
+    let code = result as isize;
+    if code <= 32 {
+        bail!(pick(
+            format!("Windows could not open {target} (code {code})"),
+            format!("o Windows não conseguiu abrir {target} (código {code})")
+        ));
     }
     Ok(())
 }
@@ -262,7 +288,7 @@ mod tests {
 
     #[test]
     fn rejects_release_without_installer() {
-        let missing = SAMPLE.replace("mic-setup-0.4.0.exe\"", "outro.exe\"");
+        let missing = SAMPLE.replace("mic-setup-0.4.0.exe\"", "other.exe\"");
         assert!(parse_release(&missing).is_err());
     }
 
@@ -272,7 +298,7 @@ mod tests {
         let parsed = parse_sha256_file(&format!("{hash}  mic-setup-0.4.0.exe\r\n")).unwrap();
         assert_eq!(parsed[0], 0x29);
         assert_eq!(parsed[31], 0x2e);
-        assert!(parse_sha256_file("abc  arquivo").is_err());
+        assert!(parse_sha256_file("abc  file").is_err());
         assert!(parse_sha256_file("").is_err());
     }
 }

@@ -1,6 +1,6 @@
-# Remove o mic instalado por scripts\install.ps1. A configuracao em %APPDATA%\mic e mantida.
+# Removes the mic installed by scripts\install.ps1. The settings in %APPDATA%\mic are kept.
 #
-# Uso:
+# Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +14,6 @@ Start-Sleep -Milliseconds 300
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'mic.lnk') -ErrorAction SilentlyContinue
 Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
 
-Write-Host 'Removido. A configuracao continua em' (Join-Path $env:APPDATA 'mic')
-Write-Host 'As regras do Firewall do Windows precisam ser removidas por um administrador:'
+Write-Host 'Removed. The settings are still in' (Join-Path $env:APPDATA 'mic')
+Write-Host 'The Windows Firewall rules must be removed by an administrator:'
 Write-Host '  Get-NetFirewallRule -DisplayName micapp | Remove-NetFirewallRule'
