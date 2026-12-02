@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::PREFILL_MS;
 use crate::dsp::NoiseReduction;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
@@ -106,6 +106,51 @@ impl Config {
         // Editores do Windows as vezes gravam um BOM no inicio.
         let text = text.trim_start_matches('\u{feff}');
         toml::from_str(text).with_context(|| format!("erro em {}", path.display()))
+    }
+
+    /// Como [`Config::load_or_create`], mas nunca falha: se o arquivo tiver erro, ele e guardado
+    /// como `mic.toml.erro` (para nao se perder no proximo salvamento) e volta o padrao.
+    /// Devolve tambem um aviso para mostrar ao usuario, quando algo foi corrigido.
+    pub fn load_or_recover(path: &Path) -> (Self, Option<String>) {
+        match Self::load_or_create(path) {
+            Ok(cfg) => {
+                let fixed = cfg.clone().sanitized();
+                let warning = (fixed != cfg).then(|| {
+                    "Alguns valores do mic.toml estavam fora da faixa válida e foram ajustados.".to_string()
+                });
+                (fixed, warning)
+            }
+            Err(e) => {
+                let backup = path.with_extension("toml.erro");
+                let kept = std::fs::copy(path, &backup).is_ok();
+                let warning = if kept {
+                    format!(
+                        "O mic.toml tinha um erro e foi guardado como {}. As configurações voltaram ao padrão. ({e:#})",
+                        backup.display()
+                    )
+                } else {
+                    format!("Não foi possível ler o mic.toml; as configurações voltaram ao padrão. ({e:#})")
+                };
+                (Config::default(), Some(warning))
+            }
+        }
+    }
+
+    /// Leva valores editados a mao para a faixa que o app aceita.
+    pub fn sanitized(mut self) -> Self {
+        let d = Config::default();
+        if self.control_port == 0 {
+            self.control_port = d.control_port;
+        }
+        if self.udp_port == 0 {
+            self.udp_port = d.udp_port;
+        }
+        self.max_buffer_ms = self.max_buffer_ms.clamp(PREFILL_MS + 40, 1000);
+        self.gain_db = if self.gain_db.is_finite() { self.gain_db.clamp(-30.0, 30.0) } else { 0.0 };
+        if self.output.trim().is_empty() {
+            self.output = d.output;
+        }
+        self
     }
 
     /// Grava o arquivo com comentarios explicando cada opcao.
@@ -253,6 +298,45 @@ mod tests {
         assert_eq!(back.output, cfg.output);
         assert_eq!(back.gain_db, -4.5);
         assert!(back.monitor);
+    }
+
+    fn temp_file(name: &str, contents: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mic-config-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mic.toml");
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn broken_file_is_kept_and_defaults_are_used() {
+        let path = temp_file("quebrado", "phone_ip = \"192.168.0.246\"\nvolume = 3\n"); // campo inexistente
+        let (cfg, warning) = Config::load_or_recover(&path);
+        assert_eq!(cfg, Config::default());
+        assert!(warning.unwrap().contains("mic.toml.erro"));
+        let backup = path.with_extension("toml.erro");
+        assert!(std::fs::read_to_string(&backup).unwrap().contains("192.168.0.246"), "copia guardada");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn out_of_range_values_are_fixed_with_a_warning() {
+        let path = temp_file("faixa", "phone_ip = \"192.168.0.246\"\nmax_buffer_ms = 5\ngain_db = 80.0\n");
+        let (cfg, warning) = Config::load_or_recover(&path);
+        assert_eq!(cfg.max_buffer_ms, PREFILL_MS + 40);
+        assert_eq!(cfg.gain_db, 30.0);
+        assert_eq!(cfg.phone_ip, "192.168.0.246");
+        assert!(warning.is_some());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn valid_file_loads_without_warning() {
+        let path = temp_file("ok", "phone_ip = \"192.168.0.246\"\n");
+        let (cfg, warning) = Config::load_or_recover(&path);
+        assert_eq!(cfg.phone_ip, "192.168.0.246");
+        assert!(warning.is_none());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

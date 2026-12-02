@@ -1,6 +1,6 @@
 [package]
 name = "mic"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "MIT"
 description = "Cliente de PC (Windows) para o app WO Mic do celular"
@@ -10,6 +10,7 @@ repository = "https://github.com/thiagoneubern/mic"
 anyhow = "1.0.105"
 cpal = "0.18.2"
 ctrlc = "3.5.3"
+if-addrs = "0.15.0"
 nnnoiseless = { version = "0.5.2", default-features = false }
 opus = "0.4.0"
 ringbuf = "0.6.0"

@@ -99,7 +99,10 @@ fn connect(args: &[String]) -> Result<()> {
         flag.store(true, Ordering::Relaxed);
     })?;
 
-    let (out, mut prod) = open_output(&cfg.output)?;
+    // Confere a saida ja na partida (erro claro se o VB-CABLE nao existir); durante o uso ela so
+    // fica aberta enquanto o celular esta conectado.
+    let device = audio::find_output_device(&cfg.output)?;
+    println!("Saida: {}", audio::device_name(&device));
     if cfg.gain_db != 0.0 {
         println!("Ganho: {:+.1} dB", cfg.gain_db);
     }
@@ -118,8 +121,8 @@ fn connect(args: &[String]) -> Result<()> {
             Arc::new(c)
         },
     };
-    let mut sinks = net::Sinks { mic: &mut prod, monitor: None };
-    net::run(&settings, &out, &mut sinks, &stop, &|event| {
+    let mut opener = net::DeviceOpener::new(&cfg.output);
+    net::run(&settings, &mut opener, &stop, &|event| {
         if let net::Event::Log(line) = event {
             println!("{line}");
         }
@@ -170,7 +173,12 @@ fn find() -> Result<()> {
     let cfg = Config::load_or_create(&Config::default_path()?)?;
     let local = mic::discover::local_ipv4().context("nao foi possivel descobrir o IP do PC na rede")?;
     let preferred = cfg.phone_ip.parse().ok();
-    println!("PC em {local}. Procurando o WO Mic na porta {} da rede {local}/24...", cfg.control_port);
+    let nets: Vec<String> = mic::discover::local_networks().iter().map(|ip| format!("{ip}/24")).collect();
+    println!(
+        "PC em {local} (rota padrao). Procurando o WO Mic na porta {} nas redes: {}",
+        cfg.control_port,
+        nets.join(", ")
+    );
     let start = Instant::now();
     let mut found = mic::discover::find_phones(cfg.control_port, preferred);
     let default_port = Config::default().control_port;

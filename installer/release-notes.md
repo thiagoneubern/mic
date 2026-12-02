@@ -14,16 +14,18 @@ Versão {{VERSION}} do **mic**: use o celular como microfone no PC com o app **W
 
 ## Novidades
 
-- **Atualização pelo próprio app:** quando sair uma versão nova, aparece um aviso com o botão **Atualizar agora**. O mic baixa, confere e instala sozinho, e reabre já atualizado, com as suas configurações. Dá para desligar em **Avançado**
-- **Versão na tela Sobre**, com o botão **Verificar atualizações**
-- O instalador não acumula mais regras repetidas no Firewall do Windows a cada atualização
+- **Ícone próprio** e atalho **"mic - Microfone do celular"**: agora o menu Iniciar encontra o programa digitando "mic" ou "microfone"
+- **O PC volta a poder suspender:** o mic só mantém o áudio aberto enquanto o celular está conectado
+- **Aviso quando a saída de áudio falha:** se o VB-CABLE for desativado ou removido, o mic avisa e reconecta sozinho quando ele voltar, sem ficar conectando e desconectando o celular
+- **Procurar** passa a olhar todas as redes do PC (por exemplo, com VPN ligado)
+- Um `mic.toml` com erro é guardado como `mic.toml.erro`, com aviso, em vez de ser sobrescrito
 
-> Quem tem a 0.3.0 ou anterior precisa instalar esta versão manualmente uma vez. A partir dela, as próximas chegam pelo botão.
+> Quem tem a 0.3.0 ou anterior precisa instalar esta versão manualmente uma vez. A partir da 0.4.0, as atualizações chegam pelo botão **Atualizar agora**.
 
 ## Recursos
 
+- **Atualização pelo próprio app**, com aviso e botão; versão na tela **Sobre**
 - **Redução de ruído em 3 níveis** (Leve, Médio, Forte) e **volume da voz constante**, medido como o ouvido percebe (ITU-R BS.1770), com limitador contra estouros
-
 - **Procurar:** acha o celular na rede sozinho, sem digitar o IP
 - **Melhorar voz:** reduz o ruído de fundo e deixa o volume da voz constante
 - **Iniciar com o Windows:** abre na bandeja e conecta sozinho ao último celular

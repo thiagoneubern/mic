@@ -23,6 +23,32 @@ pub struct Stats {
     pub frames_played: AtomicU64,
     /// Ajuste de velocidade atual em partes por milhao (+ = tocando mais rapido).
     pub correction_ppm: AtomicI32,
+    /// O stream morreu (dispositivo removido, desativado ou invalidado); precisa ser recriado.
+    failure: std::sync::Mutex<Option<String>>,
+}
+
+impl Stats {
+    /// Erros graves do cpal marcam a saida como falha. `Xrun` (engasgo), `DeviceChanged`
+    /// (rota padrao mudou, o stream segue) e `RealtimeDenied` (sem prioridade de tempo real)
+    /// nao interrompem o audio (documentacao de `cpal::ErrorKind`).
+    fn record_error(&self, err: &cpal::Error) {
+        use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
+        if matches!(err.kind(), Xrun | DeviceChanged | RealtimeDenied) {
+            return;
+        }
+        if let Ok(mut f) = self.failure.lock()
+            && f.is_none()
+        {
+            *f = Some(err.to_string());
+        }
+    }
+}
+
+impl Output {
+    /// `Some(motivo)` se a saida parou de funcionar e precisa ser reaberta.
+    pub fn failure(&self) -> Option<String> {
+        self.stats.failure.lock().ok().and_then(|f| f.clone())
+    }
 }
 
 /// Mantem o stream vivo; ao ser descartado, o audio para.
@@ -225,6 +251,7 @@ where
     let mut prev = 0.0f32;
     let mut next = 0.0f32;
 
+    let error_stats = stats.clone();
     let callback = move |data: &mut [T], _: &OutputCallbackInfo| {
         if buffering && source.occupied_len() >= prefill.max(1) {
             buffering = false;
@@ -272,7 +299,10 @@ where
         .build_output_stream(
             *config,
             callback,
-            |err| eprintln!("erro no stream de audio: {err}"),
+            move |err| {
+                eprintln!("erro no stream de audio: {err}");
+                error_stats.record_error(&err);
+            },
             None,
         )
         .context("falha ao criar o stream de saida")

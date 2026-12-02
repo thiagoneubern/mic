@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use ringbuf::HeapProd;
-use ringbuf::traits::{Observer, Producer};
+use ringbuf::traits::{Observer, Producer, Split};
 
 use crate::audio::{self, SOURCE_RATE};
 use crate::dsp;
@@ -96,6 +96,25 @@ impl Controls {
     }
 }
 
+/// A saida de audio (ex.: CABLE Input) parou de funcionar; quem chamou `run` deve reabri-la.
+#[derive(Debug)]
+pub struct OutputFailed(pub String);
+
+impl std::fmt::Display for OutputFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl OutputFailed {
+    /// O stream da saida morreu (dispositivo removido, desativado ou invalidado).
+    pub fn stopped(reason: &str) -> Self {
+        Self(format!("a saída de áudio parou de funcionar ({reason})"))
+    }
+}
+
+impl std::error::Error for OutputFailed {}
+
 /// O que o cliente reporta para a interface (terminal ou bandeja).
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -105,32 +124,90 @@ pub enum Event {
     Disconnected(String),
 }
 
-/// Conecta e reconecta ate `stop` virar `true`. Ao parar, fecha a conexao com o iPhone.
-/// Para onde o audio decodificado vai.
-pub struct Sinks<'a> {
-    /// Microfone virtual (ex.: CABLE Input).
-    pub mic: &'a mut HeapProd<f32>,
-    /// Alto-falantes, usado so quando `Controls::monitor` esta ligado.
-    pub monitor: Option<&'a mut HeapProd<f32>>,
+/// Uma saida de audio aberta: o stream e o lado de escrita do ring buffer dela.
+pub struct OpenOutput {
+    pub out: audio::Output,
+    pub prod: HeapProd<f32>,
 }
 
-pub fn run(
-    s: &Settings,
-    out: &audio::Output,
-    sinks: &mut Sinks,
-    stop: &AtomicBool,
-    emit: &dyn Fn(Event),
-) -> Result<()> {
+/// Abre as saidas de audio so durante a conexao.
+///
+/// Um stream de audio aberto impede o Windows de suspender o PC ("Um fluxo de audio esta em uso"
+/// em `powercfg /requests`). Abrindo so enquanto o celular esta conectado, o PC pode dormir
+/// quando o app fica na bandeja tentando reconectar.
+pub trait AudioOpener {
+    /// Confere, sem abrir o audio, se o microfone virtual existe. Chamado antes de cada
+    /// conexao: sem ele, nem adianta conectar no celular (evita conectar e desconectar em loop).
+    fn check_mic(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Microfone virtual (ex.: CABLE Input). Em caso de erro, devolva [`OutputFailed`].
+    fn open_mic(&mut self) -> Result<OpenOutput>;
+    /// Alto-falantes para o "Ouvir no alto-falante"; `None` se nao houver.
+    fn open_monitor(&mut self) -> Option<OpenOutput>;
+}
+
+/// [`AudioOpener`] para os dispositivos do Windows: o microfone virtual pelo nome (ex.:
+/// "CABLE Input") e a saida padrao do Windows para o "Ouvir no alto-falante".
+pub struct DeviceOpener {
+    output: String,
+    mic_name: String,
+}
+
+impl DeviceOpener {
+    pub fn new(output: &str) -> Self {
+        Self { output: output.to_string(), mic_name: String::new() }
+    }
+}
+
+impl DeviceOpener {
+    fn find(&self) -> Result<cpal::Device> {
+        let output = &self.output;
+        audio::find_output_device(output).map_err(|_| {
+            OutputFailed(format!("saída \"{output}\" não encontrada. O VB-CABLE está instalado e ativado?")).into()
+        })
+    }
+}
+
+impl AudioOpener for DeviceOpener {
+    fn check_mic(&mut self) -> Result<()> {
+        self.find().map(|_| ())
+    }
+
+    fn open_mic(&mut self) -> Result<OpenOutput> {
+        let device = self.find()?;
+        self.mic_name = audio::device_name(&device);
+        let (prod, cons) = ringbuf::HeapRb::<f32>::new(SOURCE_RATE as usize).split(); // 1 s de folga
+        let out = audio::start(&device, cons, crate::PREFILL_MS)
+            .map_err(|e| OutputFailed::stopped(&format!("{e:#}")))?;
+        Ok(OpenOutput { out, prod })
+    }
+
+    fn open_monitor(&mut self) -> Option<OpenOutput> {
+        // A saida padrao, se nao for o proprio cabo (evitaria eco).
+        let device = audio::default_output_device().filter(|d| audio::device_name(d) != self.mic_name)?;
+        let (prod, cons) = ringbuf::HeapRb::<f32>::new(SOURCE_RATE as usize).split();
+        let out = audio::start(&device, cons, crate::PREFILL_MS).ok()?;
+        Some(OpenOutput { out, prod })
+    }
+}
+
+/// Conecta e reconecta ate `stop` virar `true`; ao parar, fecha a conexao com o celular.
+/// Se a saida de audio falhar, devolve [`OutputFailed`] para quem chamou tentar de novo.
+pub fn run(s: &Settings, opener: &mut dyn AudioOpener, stop: &AtomicBool, emit: &dyn Fn(Event)) -> Result<()> {
     let udp = UdpSocket::bind(("0.0.0.0", s.udp_port)).with_context(|| {
         format!("a porta {} já está em uso. Feche o WO Mic oficial ou outra cópia deste programa", s.udp_port)
     })?;
     udp.set_read_timeout(Some(Duration::from_millis(200)))?;
 
     while !stop.load(Ordering::Relaxed) {
+        opener.check_mic()?;
         emit(Event::Connecting);
-        let (short, full) = match session(s, &udp, out, sinks, stop, emit) {
+        let (short, full) = match session(s, &udp, opener, stop, emit) {
             Ok(()) if stop.load(Ordering::Relaxed) => break,
             Ok(()) => ("o celular encerrou a conexão".to_string(), String::new()),
+            // Sem saida de audio nao adianta reconectar: devolve para reabrir o dispositivo.
+            Err(e) if e.is::<OutputFailed>() => return Err(e),
             Err(e) => (format!("{e}"), format!("{e:#}")),
         };
         s.controls.set_level_rms(0.0);
@@ -144,7 +221,7 @@ pub fn run(
     Ok(())
 }
 
-fn sleep_unless_stopped(total: Duration, stop: &AtomicBool) {
+pub fn sleep_unless_stopped(total: Duration, stop: &AtomicBool) {
     let until = Instant::now() + total;
     while Instant::now() < until && !stop.load(Ordering::Relaxed) {
         thread::sleep(Duration::from_millis(50));
@@ -154,8 +231,7 @@ fn sleep_unless_stopped(total: Duration, stop: &AtomicBool) {
 fn session(
     s: &Settings,
     udp: &UdpSocket,
-    out: &audio::Output,
-    sinks: &mut Sinks,
+    opener: &mut dyn AudioOpener,
     stop: &AtomicBool,
     emit: &dyn Fn(Event),
 ) -> Result<()> {
@@ -173,6 +249,9 @@ fn session(
     media.extend_from_slice(&(s.udp_port as u32).to_be_bytes());
     expect_ok(MSG_MEDIA, &request(&mut tcp, MSG_MEDIA, &media)?)?;
 
+    // A saida de audio so abre agora que o celular respondeu (ver `AudioOpener`). O primeiro
+    // pacote chega ~250 ms depois do START, tempo de sobra para o stream iniciar.
+    let mut mic = opener.open_mic()?;
     drain(udp);
     expect_ok(MSG_START, &request(&mut tcp, MSG_START, &[])?)?;
     emit(Event::Log(format!("Conectado (audio na porta UDP {}).", s.udp_port)));
@@ -184,7 +263,8 @@ fn session(
     let keepalive = spawn_keepalive(tcp.try_clone()?, alive.clone());
     let watcher = spawn_close_watcher(tcp.try_clone()?, alive.clone());
 
-    let result = receive(s, udp, out, sinks, &alive, stop, emit);
+    let result = receive(s, udp, &mut mic, opener, &alive, stop, emit);
+    drop(mic); // fecha a saida: sem conexao, o PC pode suspender
 
     alive.store(false, Ordering::Relaxed);
     let _ = tcp.shutdown(Shutdown::Both); // envia FIN, como o cliente oficial
@@ -352,37 +432,43 @@ fn is_transient_recv_error(e: &std::io::Error) -> bool {
     matches!(e.kind(), WouldBlock | TimedOut | ConnectionReset) || e.raw_os_error() == Some(WSAEMSGSIZE)
 }
 
-fn receive(
-    s: &Settings,
-    udp: &UdpSocket,
-    out: &audio::Output,
-    sinks: &mut Sinks,
-    alive: &AtomicBool,
-    stop: &AtomicBool,
-    emit: &dyn Fn(Event),
-) -> Result<()> {
-    let mut decoder = PacketDecoder::new()?;
-    let mut clip = opus::SoftClip::new(opus::Channels::Mono);
-    let max_buffer = (SOURCE_RATE * s.max_buffer_ms / 1000) as usize;
-    let controls = s.controls.clone();
-    let mut buf = [0u8; 2048];
-    let mut last_packet = Instant::now();
-    let mut c = Counters::default();
-    let mut last_stats = Instant::now();
-    let underruns_at_start = out.stats.underruns.load(Ordering::Relaxed);
+/// Tratamento do audio decodificado ate a saida: Melhorar voz, volume e limitador.
+struct Pipeline {
+    controls: Arc<Controls>,
+    enhancer: dsp::VoiceEnhancer,
+    limiter: dsp::PeakLimiter,
+    clip: opus::SoftClip,
+    enhanced: Vec<f32>,
+    max_buffer: usize,
+}
 
-    let mut enhancer = dsp::VoiceEnhancer::new();
-    let mut limiter = dsp::PeakLimiter::new();
-    let mut enhanced = Vec::with_capacity(BLOCK * 7);
+impl Pipeline {
+    fn new(s: &Settings) -> Self {
+        Self {
+            controls: s.controls.clone(),
+            enhancer: dsp::VoiceEnhancer::new(),
+            limiter: dsp::PeakLimiter::new(),
+            clip: opus::SoftClip::new(opus::Channels::Mono),
+            enhanced: Vec::with_capacity(BLOCK * 7),
+            max_buffer: (SOURCE_RATE * s.max_buffer_ms / 1000) as usize,
+        }
+    }
 
-    let mut deliver = |pcm: &mut [f32], c: &mut Counters| {
+    fn deliver(
+        &mut self,
+        pcm: &mut [f32],
+        c: &mut Counters,
+        mic: &mut HeapProd<f32>,
+        monitor: Option<&mut HeapProd<f32>>,
+    ) {
         // Lidos a cada pacote para que as opcoes mudem ao vivo.
+        let controls = &self.controls;
         let enhancing = controls.enhance();
         let pcm: &mut [f32] = if enhancing {
-            enhancer.set_noise_reduction(controls.noise_reduction());
-            enhanced.clear();
-            enhancer.process(pcm, &mut enhanced);
-            &mut enhanced
+            self.enhancer.set_noise_reduction(controls.noise_reduction());
+            self.enhanced.clear();
+            self.enhancer.process(pcm, &mut self.enhanced);
+            &mut self.enhanced
         } else {
             pcm
         };
@@ -395,29 +481,56 @@ fn receive(
         }
         if enhancing {
             // Depois do volume do usuario: segura os picos em -1 dBFS sem distorcer.
-            limiter.process(pcm);
+            self.limiter.process(pcm);
         }
         if gain != 1.0 || enhancing {
-            clip.apply(pcm); // ultima protecao contra distorcao dura acima de 1.0
+            self.clip.apply(pcm); // ultima protecao contra distorcao dura acima de 1.0
         }
         let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
         controls.set_level_rms(rms);
 
         // O relogio do celular pode andar um pouco mais rapido que o do PC.
-        if sinks.mic.occupied_len() + pcm.len() > max_buffer {
+        if mic.occupied_len() + pcm.len() > self.max_buffer {
             c.dropped_for_latency += 1;
         } else {
-            sinks.mic.push_slice(pcm);
+            mic.push_slice(pcm);
         }
-        if let Some(monitor) = sinks.monitor.as_deref_mut()
-            && controls.monitor()
-            && monitor.occupied_len() + pcm.len() <= max_buffer
+        if let Some(monitor) = monitor
+            && monitor.occupied_len() + pcm.len() <= self.max_buffer
         {
             monitor.push_slice(pcm);
         }
-    };
+    }
+}
+
+fn receive(
+    s: &Settings,
+    udp: &UdpSocket,
+    mic: &mut OpenOutput,
+    opener: &mut dyn AudioOpener,
+    alive: &AtomicBool,
+    stop: &AtomicBool,
+    emit: &dyn Fn(Event),
+) -> Result<()> {
+    let mut decoder = PacketDecoder::new()?;
+    let mut pipeline = Pipeline::new(s);
+    let mut buf = [0u8; 2048];
+    let mut last_packet = Instant::now();
+    let mut c = Counters::default();
+    let mut last_stats = Instant::now();
+    let underruns_at_start = mic.out.stats.underruns.load(Ordering::Relaxed);
+    // Alto-falantes: abertos so enquanto "Ouvir no alto-falante" estiver ligado.
+    let mut monitor: Option<OpenOutput> = None;
 
     while alive.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
+        if let Some(why) = mic.out.failure() {
+            return Err(OutputFailed::stopped(&why).into());
+        }
+        match (s.controls.monitor(), monitor.is_some()) {
+            (true, false) => monitor = opener.open_monitor(),
+            (false, true) => monitor = None,
+            _ => {}
+        }
         if last_packet.elapsed() > AUDIO_TIMEOUT {
             if c.packets == 0 {
                 // O celular aceitou a conexao, mas nada chegou: quase sempre e o firewall.
@@ -429,7 +542,7 @@ fn receive(
             bail!("o áudio parou de chegar há {} s", AUDIO_TIMEOUT.as_secs());
         }
         if last_stats.elapsed() >= STATS_EVERY {
-            let underruns = out.stats.underruns.load(Ordering::Relaxed) - underruns_at_start;
+            let underruns = mic.out.stats.underruns.load(Ordering::Relaxed) - underruns_at_start;
             emit(Event::Log(format!(
                 "  pacotes {:6} | perdidos {:3} | corrompidos {:3} | atrasados {:3} | descartados {:3} | underruns {:3}",
                 c.packets, c.concealed, c.corrupt, c.late, c.dropped_for_latency, underruns
@@ -448,7 +561,9 @@ fn receive(
         let Some(pkt) = protocol::parse_audio(&buf[..n]) else { continue };
         last_packet = Instant::now();
 
-        let result = decoder.push(pkt.seq, pkt.opus, |pcm| deliver(pcm, &mut c));
+        let result = decoder.push(pkt.seq, pkt.opus, |pcm| {
+            pipeline.deliver(pcm, &mut c, &mut mic.prod, monitor.as_mut().map(|m| &mut m.prod));
+        });
         if result.late {
             c.late += 1;
             continue;

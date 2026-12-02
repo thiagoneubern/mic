@@ -13,13 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use ringbuf::HeapRb;
-use ringbuf::traits::Split;
+use anyhow::Result;
 use slint::{ComponentHandle, Model, Timer, TimerMode, Weak};
 
 use mic::config::Config;
-use mic::{PREFILL_MS, audio, autostart, discover, net, update};
+use mic::{audio, autostart, discover, net, update};
 
 slint::include_modules!();
 
@@ -64,7 +62,10 @@ fn main() -> Result<()> {
     }
 
     let config_path = Config::default_path()?;
-    let config = Config::load_or_create(&config_path).unwrap_or_default();
+    let (config, config_warning) = Config::load_or_recover(&config_path);
+    if let Some(warning) = config_warning {
+        ui.set_detail(warning.into());
+    }
     ui.set_phone_ip(config.phone_ip.as_str().into());
     ui.set_gain_db(config.gain_db.clamp(-12.0, 12.0));
     ui.set_monitor(config.monitor);
@@ -413,27 +414,34 @@ fn connect(app: &mut App, ui: &AppWindow) {
     ui.set_detail(format!("Celular {}", ui.get_phone_ip()).into());
 }
 
-/// Roda na thread de trabalho: abre o audio e mantem a conexao ate `stop`.
+/// Tempo entre tentativas de reabrir a saida de audio.
+const OUTPUT_RETRY: Duration = Duration::from_secs(3);
+
+/// Roda na thread de trabalho: abre o audio e mantem a conexao ate `stop`. Se a saida de audio
+/// falhar ou sumir (VB-CABLE desativado ou removido), avisa na janela e tenta reabri-la.
 fn worker(s: &net::Settings, output: &str, stop: &AtomicBool, weak: &Weak<AppWindow>, ip: &str) -> Result<()> {
-    let device = audio::find_output_device(output)
-        .with_context(|| format!("saída \"{output}\" não encontrada. O VB-CABLE está instalado?"))?;
-    let (mut mic_prod, mic_cons) = HeapRb::<f32>::new(audio::SOURCE_RATE as usize).split();
-    let out = audio::start(&device, mic_cons, PREFILL_MS)?;
+    let emit = event_handler(stop, weak, ip);
+    // As saidas de audio so ficam abertas durante a conexao (deixa o PC suspender).
+    let mut opener = net::DeviceOpener::new(output);
+    loop {
+        match net::run(s, &mut opener, stop, &emit) {
+            Err(e) if e.is::<net::OutputFailed>() => {
+                emit(net::Event::Disconnected(format!("{e}")));
+                net::sleep_unless_stopped(OUTPUT_RETRY, stop);
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+            }
+            other => return other,
+        }
+    }
+}
 
-    // Alto-falantes: a saida padrao do Windows, se nao for o proprio cabo (evita eco).
-    let mic_name = audio::device_name(&device);
-    let speakers = audio::default_output_device().filter(|d| audio::device_name(d) != mic_name);
-    let (mut mon_prod, mon_cons) = HeapRb::<f32>::new(audio::SOURCE_RATE as usize).split();
-    let monitor_out = speakers.and_then(|d| audio::start(&d, mon_cons, PREFILL_MS).ok());
-
-    let mut sinks = net::Sinks {
-        mic: &mut mic_prod,
-        monitor: monitor_out.as_ref().map(|_| &mut mon_prod),
-    };
-
+/// Leva os eventos do cliente de rede para a janela.
+fn event_handler<'a>(stop: &'a AtomicBool, weak: &Weak<AppWindow>, ip: &str) -> impl Fn(net::Event) + 'a {
     let ip = ip.to_string();
     let weak = weak.clone();
-    net::run(s, &out, &mut sinks, stop, &move |event| {
+    move |event| {
         if stop.load(Ordering::Relaxed) {
             return; // usuario ja desconectou: nao sobrescrever o estado da janela
         }
@@ -456,7 +464,7 @@ fn worker(s: &net::Settings, output: &str, stop: &AtomicBool, weak: &Weak<AppWin
                 ui.set_detail(format!("{}. Tentando de novo...", capitalize(&why)).into());
             }
         });
-    })
+    }
 }
 
 const UPDATE_INTERVAL_SECS: u64 = 24 * 60 * 60;
